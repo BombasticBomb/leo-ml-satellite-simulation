@@ -46,6 +46,8 @@ mean_mot = df["mean_motion"].to_numpy()
 bstar = df["bstar"].to_numpy()
 #Time in epoch
 epoch = df["epoch"].to_numpy()
+aper = df["arg_perigee"].to_numpy()
+
 
 '''
 epoch = pd.to_datetime(epoch, utc=True)

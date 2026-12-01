@@ -1,0 +1,315 @@
+import math
+from datetime import datetime, timedelta, timezone
+import numpy as np
+import satkit as sk
+import matplotlib.pyplot as plt
+
+# Constants (km, s)
+radius_earth_equatorial = 6378.1366
+j2_constant = 1.08262668e-3
+earth_grav_param = 398600.435507
+omega_earth = np.array([0.0, 0.0, 7.2921159e-5])
+secs_sidereal_day = 86164.0905
+
+
+def to_sk_time(dt: datetime) -> sk.time:
+    sec = dt.second + dt.microsecond / 1e6
+    return sk.time(dt.year, dt.month, dt.day, dt.hour, dt.minute, sec)
+
+
+def sgp4(eccentricity, inclination, raan, mean_anomaly, mean_motion, bstar, epoch_dt, argp=0.0):
+    omm = {
+        "EPOCH": epoch_dt.isoformat(),
+        "MEAN_MOTION": float(mean_motion),
+        "ECCENTRICITY": float(eccentricity),
+        "INCLINATION": float(inclination),
+        "RA_OF_ASC_NODE": float(raan),
+        "ARG_OF_PERICENTER": float(argp),
+        "MEAN_ANOMALY": float(mean_anomaly),
+        "BSTAR": float(bstar),
+    }
+    t_epoch = to_sk_time(epoch_dt)
+    pos_teme, vel_teme = sk.sgp4(omm, t_epoch)
+    q_teme2gcrf = sk.frametransform.rotation(sk.frame.TEME, sk.frame.GCRF, t_epoch)
+    # Returns meters and m/s
+    return (q_teme2gcrf * pos_teme), (q_teme2gcrf * vel_teme)
+
+
+def satkit_integrator(r_sat_m, v_sat_m, epoch_dt, dt, num_steps):
+    t0 = to_sk_time(epoch_dt)
+
+    mass = 11.0
+    area = 0.055
+    cd = 2.2
+    cr = 0.0  # Set to 0.0 to match custom RK4 (no SRP yet)
+
+    satprops = sk.satproperties(
+        cdaoverm=(cd * area) / mass,
+        craoverm=(cr * area) / mass,
+    )
+
+    props = sk.propsettings()
+    props.integrator = sk.integrator.rkv98
+    props.enable_interp = True
+    props.gravity_degree = 2
+    props.gravity_order = 0
+    props.use_sun_gravity = False   # Disabled to match custom RK4
+    props.use_moon_gravity = False  # Disabled to match custom RK4
+    props.use_spaceweather = False
+    props.tide_model = sk.tidemodel.none
+    props.use_relativistic_correction = False
+    props.abs_error = 1e-10
+    props.rel_error = 1e-10
+
+    state0 = np.hstack((np.asarray(r_sat_m, dtype=np.float64),
+                        np.asarray(v_sat_m, dtype=np.float64)))
+
+    res = sk.propagate(
+        state0,
+        t0,
+        duration_secs=dt * num_steps,
+        propsettings=props,
+        satproperties=satprops,
+    )
+
+    times = [t0 + sk.duration(seconds=float(i * dt)) for i in range(num_steps + 1)]
+    states = res.interp(times)
+
+    # Convert m -> km and m/s -> km/s
+    pos_km = states[:, :3] / 1000.0
+    vel_kms = states[:, 3:] / 1000.0
+    return times, pos_km, vel_kms
+
+
+def twoBody(position):
+    return (-earth_grav_param / math.pow(np.linalg.norm(position), 3)) * position
+
+def _gcrf_to_itrf_mat(t):
+    jd = t / 86400.0 + 2440587.5
+    T = (jd - 2451545.0) / 36525.0
+    arcsec2rad = np.pi / (180.0 * 3600.0)
+
+    # 1. IAU-76 Precession (J2000/GCRF -> Mean-of-Date)
+    zeta = (2306.2181 * T + 0.30188 * T**2 + 0.017998 * T**3) * arcsec2rad
+    z    = (2306.2181 * T + 1.09468 * T**2 + 0.018203 * T**3) * arcsec2rad
+    th_p = (2004.3109 * T - 0.42665 * T**2 - 0.041833 * T**3) * arcsec2rad
+
+    cz, sz = np.cos(-zeta), np.sin(-zeta)
+    ct, st = np.cos(th_p),  np.sin(th_p)
+    cZ, sZ = np.cos(-z),    np.sin(-z)
+
+    P = np.array([
+        [cZ * ct * cz - sZ * sz, -cZ * ct * sz - sZ * cz, -cZ * st],
+        [sZ * ct * cz + cZ * sz, -sZ * ct * sz + cZ * cz, -sZ * st],
+        [st * cz,                -st * sz,                 ct     ],
+    ])
+
+    # 2. Analytical Nutation (Mean-of-Date -> True-of-Date)
+    # Fundamental arguments (degrees -> radians)
+    omega = np.deg2rad((125.04452 - 1934.136261 * T) % 360.0)  # Moon ascending node
+    L_sun = np.deg2rad((280.4665 + 36000.7698 * T) % 360.0)    # Mean longitude of Sun
+    L_mon = np.deg2rad((218.3165 + 481267.8813 * T) % 360.0)   # Mean longitude of Moon
+
+    # Nutation in longitude (dpsi) and obliquity (deps) in radians (~0.5 arcsec accuracy)
+    dpsi = (
+        -17.20 * np.sin(omega)
+        - 1.32 * np.sin(2.0 * L_sun)
+        - 0.23 * np.sin(2.0 * L_mon)
+        + 0.21 * np.sin(2.0 * omega)
+    ) * arcsec2rad
+
+    deps = (
+        9.20 * np.cos(omega)
+        + 0.57 * np.cos(2.0 * L_sun)
+        + 0.10 * np.cos(2.0 * L_mon)
+        - 0.09 * np.cos(2.0 * omega)
+    ) * arcsec2rad
+
+    # Mean and true obliquity of the ecliptic
+    eps0 = (84381.448 - 46.8150 * T - 0.00059 * T**2 + 0.001813 * T**3) * arcsec2rad
+    eps = eps0 + deps
+
+    # Nutation matrix N = Rx(-eps) @ Rz(-dpsi) @ Rx(eps0)
+    ce0, se0 = np.cos(eps0), np.sin(eps0)
+    ce,  se  = np.cos(-eps), np.sin(-eps)
+    cp,  sp  = np.cos(-dpsi), np.sin(-dpsi)
+
+    Rx_e0 = np.array([[1.0, 0.0, 0.0], [0.0, ce0, se0], [0.0, -se0, ce0]])
+    Rz_dp = np.array([[cp, sp, 0.0], [-sp, cp, 0.0], [0.0, 0.0, 1.0]])
+    Rx_e  = np.array([[1.0, 0.0, 0.0], [0.0, ce, se], [0.0, -se, ce]])
+    N = Rx_e @ Rz_dp @ Rx_e0
+
+    # 3. Greenwich Apparent Sidereal Time (GAST = GMST + Equation of Equinoxes)
+    d = jd - 2451545.0
+    gmst = np.deg2rad((280.46061837 + 360.98564736629 * d + 0.000387933 * T**2) % 360.0)
+    gast = gmst + dpsi * np.cos(eps)
+    cg, sg = np.cos(gast), np.sin(gast)
+
+    Rz_gast = np.array([
+        [ cg, sg, 0.0],
+        [-sg, cg, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+
+    return Rz_gast @ N @ P
+
+
+def j2000_to_itrf_pos(r_sat_j2000, t):
+    R = _gcrf_to_itrf_mat(t)
+    return r_sat_j2000 @ R.T
+
+
+def itrf_to_j2000_pos(r_sat_itrf, t):
+    R = _gcrf_to_itrf_mat(t)
+    return r_sat_itrf @ R
+
+
+
+def j2(position, date):
+    t = date.replace(tzinfo=timezone.utc).timestamp()
+    position_itrf = j2000_to_itrf_pos(position, t)
+    x, y, z = position_itrf
+    r = np.linalg.norm(position_itrf)
+    constant = (-3 * j2_constant * earth_grav_param * pow(radius_earth_equatorial, 2)) / (pow(r, 5) * 2)
+    j2x = constant * x * (1 - 5 * (pow(z, 2) / pow(r, 2)))
+    j2y = constant * y * (1 - 5 * (pow(z, 2) / pow(r, 2)))
+    j2z = constant * z * (3 - 5 * (pow(z, 2) / pow(r, 2)))
+    return itrf_to_j2000_pos(np.array([j2x, j2y, j2z]), t)
+
+
+saved_density = 0.0
+
+
+def atmospheric_drag(r_sat, v_sat, dragCoeff, A, m, calculate):
+    global saved_density
+    if calculate:
+        alt_km = np.linalg.norm(r_sat) - radius_earth_equatorial
+        if alt_km > 1000.0:
+            density = 0.0
+        elif alt_km <= 0.0:
+            density = 1.225
+        elif alt_km < 100.0:
+            density = 1.225 * math.exp(-alt_km / 7.249)
+        elif alt_km < 150.0:
+            density = 5.297e-7 * math.exp(-(alt_km - 100.0) / 5.877)
+        elif alt_km < 200.0:
+            density = 2.070e-9 * math.exp(-(alt_km - 150.0) / 22.523)
+        elif alt_km < 300.0:
+            density = 2.789e-10 * math.exp(-(alt_km - 200.0) / 37.105)
+        elif alt_km < 400.0:
+            density = 2.418e-11 * math.exp(-(alt_km - 300.0) / 53.628)
+        elif alt_km < 500.0:
+            density = 3.725e-12 * math.exp(-(alt_km - 400.0) / 58.515)
+        elif alt_km < 600.0:
+            density = 6.967e-13 * math.exp(-(alt_km - 500.0) / 63.822)
+        elif alt_km < 700.0:
+            density = 1.454e-13 * math.exp(-(alt_km - 600.0) / 71.835)
+        elif alt_km < 800.0:
+            density = 3.614e-14 * math.exp(-(alt_km - 700.0) / 88.667)
+        elif alt_km < 900.0:
+            density = 1.170e-14 * math.exp(-(alt_km - 800.0) / 124.640)
+        else:
+            density = 5.245e-15 * math.exp(-(alt_km - 900.0) / 181.050)
+        saved_density = density
+    else:
+        density = saved_density
+
+    v_rel_atm = v_sat - np.cross(omega_earth, r_sat)
+    drag = -0.5 * density * dragCoeff * (A / m) * (np.linalg.norm(v_rel_atm) * 1000) * (v_rel_atm * 1000)
+    return drag / 1000.0
+
+
+def compute_total_acceleration(r_sat, v_sat, date, calculate):
+    return twoBody(r_sat) + j2(r_sat, date) + atmospheric_drag(r_sat, v_sat, 2.2, 0.055, 11.0, calculate)
+
+
+def rk4(r_sat, v_sat, date, dt):
+    k1_r = v_sat
+    k1_v = compute_total_acceleration(r_sat, v_sat, date, True)
+
+    r2_sat = r_sat + 0.5 * dt * k1_r
+    v2_sat = v_sat + 0.5 * dt * k1_v
+    k2_r = v2_sat
+    k2_v = compute_total_acceleration(r2_sat, v2_sat, date + timedelta(seconds=0.5 * dt), False)
+
+    r3_sat = r_sat + 0.5 * dt * k2_r
+    v3_sat = v_sat + 0.5 * dt * k2_v
+    k3_r = v3_sat
+    k3_v = compute_total_acceleration(r3_sat, v3_sat, date + timedelta(seconds=0.5 * dt), False)
+
+    r4_sat = r_sat + dt * k3_r
+    v4_sat = v_sat + dt * k3_v
+    k4_r = v4_sat
+    k4_v = compute_total_acceleration(r4_sat, v4_sat, date + timedelta(seconds=dt), False)
+
+    output_r = r_sat + (dt / 6.0) * (k1_r + 2.0 * k2_r + 2.0 * k3_r + k4_r)
+    output_v = v_sat + (dt / 6.0) * (k1_v + 2.0 * k2_v + 2.0 * k3_v + k4_v)
+    return output_r, output_v
+
+
+# Run Comparison
+start_date = datetime(2026, 8, 29, 8, 5, 41, 296128)
+r_sat_m, v_sat_m = sgp4(
+    eccentricity=0.003,
+    inclination=97.5,
+    raan=296.44,
+    mean_anomaly=272.12,
+    mean_motion=15,
+    bstar=0.000112,
+    epoch_dt=start_date,
+    argp=88.03,
+)
+
+dt = 30.0
+steps = int((72 * 60 * 60) / dt)
+
+# Custom Integrator (convert initial state from m -> km)
+r_sat_custom = r_sat_m / 1000.0
+v_sat_custom = v_sat_m / 1000.0
+curr_date = start_date
+alt_custom = []
+pos_custom = []
+vel_custom = []
+
+for step in range(steps):
+    r_sat_custom, v_sat_custom = rk4(r_sat_custom, v_sat_custom, curr_date, dt)
+    alt_km_custom = np.linalg.norm(r_sat_custom) - radius_earth_equatorial
+    alt_custom.append(alt_km_custom)
+    pos_custom.append(r_sat_custom.copy())
+    vel_custom.append(v_sat_custom.copy())
+    curr_date += timedelta(seconds=dt)
+
+# SatKit Integrator (takes meters, returns km)
+timesteps, r_sat_satkit, v_sat_satkit = satkit_integrator(r_sat_m, v_sat_m, start_date, dt, steps)
+# Slice [1:] to match steps 1..10000 from the custom RK4 loop
+alt_satkit = np.linalg.norm(r_sat_satkit[1:], axis=1) - radius_earth_equatorial
+alt_custom = np.array(alt_custom)
+pos_custom = np.array(pos_custom)
+vel_custom = np.array(vel_custom)
+
+# Residual Analysis (km)
+residual = abs(alt_satkit - alt_custom)
+print(f"Mean Residual: {residual.mean() * 1000} m")
+print(f"Max Residual: {residual.max() * 1000} m")
+print(f"Min Residual: {residual.min() * 1000} m")
+
+# Position & Velocity Error Graph
+plt.style.use("dark_background")
+
+time_hours = np.arange(1, steps + 1) * dt / 3600.0
+pos_err_m = np.linalg.norm(r_sat_satkit[1:] - pos_custom, axis=1) * 1000.0
+vel_err_ms = np.linalg.norm(v_sat_satkit[1:] - vel_custom, axis=1) * 1000.0
+
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
+ax1.plot(time_hours, pos_err_m, color="cyan")
+ax1.set_ylabel("Position Error (m)")
+ax1.set_title("Position & Velocity Error Over 72 Hours")
+ax1.grid(True, alpha=0.3)
+
+ax2.plot(time_hours, vel_err_ms, color="red")
+ax2.set_ylabel("Velocity Error (m/s)")
+ax2.set_xlabel("Time (hours)")
+ax2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.show()

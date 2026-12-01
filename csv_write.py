@@ -13,7 +13,7 @@ satellites = df.set_index("norad_id").to_dict(orient="index")
 headers = [
     "norad_id", "perigee_km", "eccentricity", "apogee_km", 
     "inclination", "raan", "mean_anomaly", "mean_motion", 
-    "bstar", "epoch"
+    "arg_perigee", "bstar", "epoch"
 ]
 with open("dataset.csv", mode="w", newline="", encoding="utf-8") as file:
     writer = csv.writer(file)
@@ -30,6 +30,7 @@ with open("dataset.csv", mode="w", newline="", encoding="utf-8") as file:
         raan = sat["raan"]
         mean_anomaly = sat["mean_anomaly"]
         mean_motion = sat["mean_motion"]
+        arg_perigee = sat["arg_perigee"]
         bstar = sat["bstar"]
         epoch = sat["epoch"]
 

@@ -1,48 +1,30 @@
 import numpy as np
 
-#ECI coordinates
-r_sat = np.array([0,6000,0])
-v_sat = np.array([-6,0,0])
-r_deb = np.array([-10,6004,3])
-v_deb = np.array([-6.003,0.01,0])
+def eci_to_lvlh(r_sat, v_sat, r_deb, v_deb):
 
-#Relative eci
-r_eci = r_deb - r_sat
-v_eci = v_deb - v_sat
+    # Relative ECI state
+    r_rel = r_deb - r_sat
+    v_rel = v_deb - v_sat
 
-#Radial
-norm = np.linalg.norm(r_sat)
-radial_hat = r_sat / norm
+    # LVLH basis
+    r_hat = r_sat / np.linalg.norm(r_sat)
 
-#Cross Track
-w_hat = np.cross(r_sat, v_sat)
-norm = np.linalg.norm(w_hat)
-w_hat = w_hat / norm
+    h = np.cross(r_sat, v_sat)
+    h_hat = h / np.linalg.norm(h)
 
-#Along-Track
-s_hat = np.cross(w_hat, radial_hat)
-norm = np.linalg.norm(s_hat)
-s_hat = s_hat / norm
+    s_hat = np.cross(h_hat, r_hat)
 
-#Construct Rotation Matrix
-rotation = np.array([radial_hat, s_hat, w_hat])
+    # ECI -> LVLH rotation
+    C = np.array([r_hat, s_hat, h_hat])
 
-#Rotate position to LVLH
-r_final = rotation @ r_eci #Since it is column based
+    # LVLH angular velocity
+    omega = h / np.linalg.norm(r_sat)**2
 
-#Correct velocity from coriolis effect
-ang_vel = np.cross(r_sat, v_sat) / pow(np.linalg.norm(r_sat), 2)
-v_corr = v_eci - (np.cross(ang_vel, r_eci))
+    # Relative velocity in rotating frame
+    v_rotating = v_rel - np.cross(omega, r_rel)
 
-#Rotate velocity to LVLH
-v_final = rotation @ v_corr
+    # Transform
+    r_lvlh = C @ r_rel
+    v_lvlh = C @ v_rotating
 
-#Info
-print(f"Radial: ", radial_hat)
-print(f"Cross-Track: ", w_hat)
-print(f"Along-Track: ", s_hat)
-print(f"Rotation Matrix: ", rotation)
-print(f"Angular Velocity: ", ang_vel)
-print(f"Corrected Velocity: ", v_corr)
-print(f"Final Position: ", r_final)
-print(f"Final Velocity: ", v_final)
+    return r_lvlh, v_lvlh
