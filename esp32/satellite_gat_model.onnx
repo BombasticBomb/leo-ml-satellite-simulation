@@ -1,0 +1,763 @@
+
+pytorch
+2.14.1+cpu:·á
+ 
+debris_tensor
+val_3val_4node_MatMul_4"MatMulJt
+	namespaceg: __main__.SatelliteGATNetwork/debris_embed: torch.nn.modules.linear.Linear/linear: aten.linear.defaultJ{
+pkg.torch.onnx.class_hierarchyY['__main__.SatelliteGATNetwork', 'torch.nn.modules.linear.Linear', 'aten.linear.default']Jº
+pkg.torch.onnx.fx_node°%linear : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%debris_tensor, %p_debris_embed_weight, %p_debris_embed_bias), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'debris_embed', 'linear']J£
+pkg.torch.onnx.stack_traceÑFile "/tmp/ipykernel_2521/2440346320.py", line 104, in forward
+    x = F.relu(self.debris_embed(debris_tensor))
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+ 
+val_4
+debris_embed.biaslinearnode_linear"AddJt
+	namespaceg: __main__.SatelliteGATNetwork/debris_embed: torch.nn.modules.linear.Linear/linear: aten.linear.defaultJ{
+pkg.torch.onnx.class_hierarchyY['__main__.SatelliteGATNetwork', 'torch.nn.modules.linear.Linear', 'aten.linear.default']Jº
+pkg.torch.onnx.fx_node°%linear : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%debris_tensor, %p_debris_embed_weight, %p_debris_embed_bias), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'debris_embed', 'linear']J£
+pkg.torch.onnx.stack_traceÑFile "/tmp/ipykernel_2521/2440346320.py", line 104, in forward
+    x = F.relu(self.debris_embed(debris_tensor))
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+ˇ
+linearrelu	node_relu"ReluJC
+	namespace6: __main__.SatelliteGATNetwork/relu: aten.relu.defaultJW
+pkg.torch.onnx.class_hierarchy5['__main__.SatelliteGATNetwork', 'aten.relu.default']JÉ
+pkg.torch.onnx.fx_nodei%relu : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear,), kwargs = {})J*
+pkg.torch.onnx.name_scopes['', 'relu']Jç
+pkg.torch.onnx.stack_traceoFile "/tmp/ipykernel_2521/2440346320.py", line 104, in forward
+    x = F.relu(self.debris_embed(debris_tensor))
+à
+relu
+val_24	unsqueezenode_unsqueeze"	UnsqueezeJu
+	namespaceh: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/unsqueeze: aten.unsqueeze.defaultJ|
+pkg.torch.onnx.class_hierarchyZ['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.unsqueeze.default']Jç
+pkg.torch.onnx.fx_nodes%unsqueeze : [num_users=1] = call_function[target=torch.ops.aten.unsqueeze.default](args = (%relu, 1), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'unsqueeze']Jé
+pkg.torch.onnx.stack_traceÔFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 37, in forward
+    h = torch.matmul(x.unsqueeze(1), self.W) + self.bias.unsqueeze(0).unsqueeze(2)
+â
+	unsqueeze
+gat_layer.Wmatmulnode_matmul"MatMulJo
+	namespaceb: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/matmul: aten.matmul.defaultJy
+pkg.torch.onnx.class_hierarchyW['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.matmul.default']Jô
+pkg.torch.onnx.fx_node%matmul : [num_users=1] = call_function[target=torch.ops.aten.matmul.default](args = (%unsqueeze, %p_gat_layer_w), kwargs = {})J9
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'matmul']Jé
+pkg.torch.onnx.stack_traceÔFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 37, in forward
+    h = torch.matmul(x.unsqueeze(1), self.W) + self.bias.unsqueeze(0).unsqueeze(2)
+Ú
+matmul
+unsqueeze_2add_13node_add_13"AddJk
+	namespace^: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/add_13: aten.add.TensorJu
+pkg.torch.onnx.class_hierarchyS['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.add.Tensor']Jê
+pkg.torch.onnx.fx_nodev%add_13 : [num_users=3] = call_function[target=torch.ops.aten.add.Tensor](args = (%matmul, %unsqueeze_2), kwargs = {})J9
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'add_13']Jé
+pkg.torch.onnx.stack_traceÔFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 37, in forward
+    h = torch.matmul(x.unsqueeze(1), self.W) + self.bias.unsqueeze(0).unsqueeze(2)
+ı
+add_13
+val_8unsqueeze_3node_unsqueeze_3"	UnsqueezeJw
+	namespacej: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/unsqueeze_3: aten.unsqueeze.defaultJ|
+pkg.torch.onnx.class_hierarchyZ['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.unsqueeze.default']Jë
+pkg.torch.onnx.fx_nodew%unsqueeze_3 : [num_users=1] = call_function[target=torch.ops.aten.unsqueeze.default](args = (%add_13, 3), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'gat_layer', 'unsqueeze_3']JÓ
+pkg.torch.onnx.stack_traceœFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 40, in forward
+    h_i = h.unsqueeze(3).expand(-1, -1, -1, N, -1)
+Ô
+unsqueeze_3
+val_15expandnode_expand"ExpandJo
+	namespaceb: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/expand: aten.expand.defaultJy
+pkg.torch.onnx.class_hierarchyW['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.expand.default']J¢
+pkg.torch.onnx.fx_nodeá%expand : [num_users=1] = call_function[target=torch.ops.aten.expand.default](args = (%unsqueeze_3, [-1, -1, -1, 15, -1]), kwargs = {})J9
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'expand']JÓ
+pkg.torch.onnx.stack_traceœFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 40, in forward
+    h_i = h.unsqueeze(3).expand(-1, -1, -1, N, -1)
+ı
+add_13
+val_7unsqueeze_4node_unsqueeze_4"	UnsqueezeJw
+	namespacej: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/unsqueeze_4: aten.unsqueeze.defaultJ|
+pkg.torch.onnx.class_hierarchyZ['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.unsqueeze.default']Jë
+pkg.torch.onnx.fx_nodew%unsqueeze_4 : [num_users=1] = call_function[target=torch.ops.aten.unsqueeze.default](args = (%add_13, 2), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'gat_layer', 'unsqueeze_4']JÓ
+pkg.torch.onnx.stack_traceœFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 41, in forward
+    h_j = h.unsqueeze(2).expand(-1, -1, N, -1, -1)
+˘
+unsqueeze_4
+val_22expand_1node_expand_1"ExpandJq
+	namespaced: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/expand_1: aten.expand.defaultJy
+pkg.torch.onnx.class_hierarchyW['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.expand.default']J§
+pkg.torch.onnx.fx_nodeâ%expand_1 : [num_users=1] = call_function[target=torch.ops.aten.expand.default](args = (%unsqueeze_4, [-1, -1, 15, -1, -1]), kwargs = {})J;
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'expand_1']JÓ
+pkg.torch.onnx.stack_traceœFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 41, in forward
+    h_j = h.unsqueeze(2).expand(-1, -1, N, -1, -1)
+ÿ
+expand
+expand_1catnode_cat"Concat*
+axisˇˇˇˇˇˇˇˇˇ†Ji
+	namespace\: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/cat: aten.cat.defaultJv
+pkg.torch.onnx.class_hierarchyT['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.cat.default']Jë
+pkg.torch.onnx.fx_nodew%cat : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%expand, %expand_1], -1), kwargs = {})J6
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'cat']JÁ
+pkg.torch.onnx.stack_trace»File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 44, in forward
+    a_input = torch.cat([h_i, h_j], dim=-1)
+§
+cat
+gat_layer.aeinsumnode_einsum"Einsum*
+equation"bhijk,hk->bhij†Jo
+	namespaceb: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/einsum: aten.einsum.defaultJy
+pkg.torch.onnx.class_hierarchyW['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.einsum.default']J¶
+pkg.torch.onnx.fx_nodeã%einsum : [num_users=1] = call_function[target=torch.ops.aten.einsum.default](args = (bhijk,hk->bhij, [%cat, %p_gat_layer_a]), kwargs = {})J9
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'einsum']JÉ
+pkg.torch.onnx.stack_trace‰File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 47, in forward
+    e = self.leakyrelu(torch.einsum('bhijk,hk->bhij', a_input, self.a))
+ª
+einsum
+leaky_relunode_leaky_relu"	LeakyRelu*
+alphaÕÃL>†J≥
+	namespace•: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/gat_layer.leakyrelu: torch.nn.modules.activation.LeakyReLU/leaky_relu: aten.leaky_relu.defaultJß
+pkg.torch.onnx.class_hierarchyÑ['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'torch.nn.modules.activation.LeakyReLU', 'aten.leaky_relu.default']Jì
+pkg.torch.onnx.fx_nodey%leaky_relu : [num_users=1] = call_function[target=torch.ops.aten.leaky_relu.default](args = (%einsum, 0.2), kwargs = {})JT
+pkg.torch.onnx.name_scopes6['', 'gat_layer', 'gat_layer.leakyrelu', 'leaky_relu']J´
+pkg.torch.onnx.stack_traceåFile "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 47, in forward
+    e = self.leakyrelu(torch.einsum('bhijk,hk->bhij', a_input, self.a))
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/activation.py", line 923, in forward
+    return F.leaky_relu(input, self.negative_slope, self.inplace)
+◊
+
+leaky_relusoftmaxnode_softmax"Softmax*
+axisˇˇˇˇˇˇˇˇˇ†Jm
+	namespace`: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/softmax: aten.softmax.intJv
+pkg.torch.onnx.class_hierarchyT['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.softmax.int']Jå
+pkg.torch.onnx.fx_noder%softmax : [num_users=1] = call_function[target=torch.ops.aten.softmax.int](args = (%leaky_relu, -1), kwargs = {})J:
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'softmax']J‡
+pkg.torch.onnx.stack_trace¡File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 50, in forward
+    attention = F.softmax(e, dim=-1)
+Ÿ
+softmax
+add_13matmul_1node_matmul_1"MatMulJq
+	namespaced: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/matmul_1: aten.matmul.defaultJy
+pkg.torch.onnx.class_hierarchyW['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.matmul.default']Jí
+pkg.torch.onnx.fx_nodex%matmul_1 : [num_users=1] = call_function[target=torch.ops.aten.matmul.default](args = (%softmax, %add_13), kwargs = {})J;
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'matmul_1']J‰
+pkg.torch.onnx.stack_trace≈File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 53, in forward
+    h_prime = torch.matmul(attention, h)
+„
+matmul_1
+val_24mean	node_mean"
+ReduceMean*
+noop_with_empty_axes †*
+keepdims †Jg
+	namespaceZ: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/mean: aten.mean.dimJs
+pkg.torch.onnx.class_hierarchyQ['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.mean.dim']JÖ
+pkg.torch.onnx.fx_nodek%mean : [num_users=1] = call_function[target=torch.ops.aten.mean.dim](args = (%matmul_1, [1]), kwargs = {})J7
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'mean']J‰
+pkg.torch.onnx.stack_trace≈File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 56, in forward
+    h_prime = torch.mean(h_prime, dim=1)
+™
+meanval_29node_Elu_29"Elu*
+alpha  Ä?†Ji
+	namespace\: __main__.SatelliteGATNetwork/gat_layer: __main__.GraphAttentionLayer/elu: aten.elu.defaultJv
+pkg.torch.onnx.class_hierarchyT['__main__.SatelliteGATNetwork', '__main__.GraphAttentionLayer', 'aten.elu.default']JÉ
+pkg.torch.onnx.fx_nodei%elu : [num_users=2] = call_function[target=torch.ops.aten.elu.default](args = (%mean, 1.0), kwargs = {})J6
+pkg.torch.onnx.name_scopes['', 'gat_layer', 'elu']J’
+pkg.torch.onnx.stack_trace∂File "/tmp/ipykernel_2521/2440346320.py", line 105, in forward
+    x_gat = self.gat_layer(x)
+  File "/tmp/ipykernel_2521/2440346320.py", line 57, in forward
+    return F.elu(h_prime)
+Ô
+val_29
+val_30val_31node_MatMul_31"MatMulJõ
+	namespaceç: __main__.SatelliteGATNetwork/ffn: torch.nn.modules.container.Sequential/ffn.0: torch.nn.modules.linear.Linear/linear_1: aten.linear.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J¶
+pkg.torch.onnx.fx_nodeã%linear_1 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%elu, %p_ffn_0_weight, %p_ffn_0_bias), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'ffn', 'ffn.0', 'linear_1']Jç
+pkg.torch.onnx.stack_traceÓFile "/tmp/ipykernel_2521/2440346320.py", line 107, in forward
+    x_ffn = self.ffn(x_gat)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+Ò
+val_31
+
+ffn.0.biaslinear_1node_linear_1"AddJõ
+	namespaceç: __main__.SatelliteGATNetwork/ffn: torch.nn.modules.container.Sequential/ffn.0: torch.nn.modules.linear.Linear/linear_1: aten.linear.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J¶
+pkg.torch.onnx.fx_nodeã%linear_1 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%elu, %p_ffn_0_weight, %p_ffn_0_bias), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'ffn', 'ffn.0', 'linear_1']Jç
+pkg.torch.onnx.stack_traceÓFile "/tmp/ipykernel_2521/2440346320.py", line 107, in forward
+    x_ffn = self.ffn(x_gat)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+¡
+linear_1relu_1node_relu_1"ReluJô
+	namespaceã: __main__.SatelliteGATNetwork/ffn: torch.nn.modules.container.Sequential/ffn.1: torch.nn.modules.activation.ReLU/relu_1: aten.relu.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_1 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear_1,), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'ffn', 'ffn.1', 'relu_1']Jç
+pkg.torch.onnx.stack_traceÓFile "/tmp/ipykernel_2521/2440346320.py", line 107, in forward
+    x_ffn = self.ffn(x_gat)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+Ú
+relu_1
+val_32val_33node_MatMul_33"MatMulJõ
+	namespaceç: __main__.SatelliteGATNetwork/ffn: torch.nn.modules.container.Sequential/ffn.2: torch.nn.modules.linear.Linear/linear_2: aten.linear.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J©
+pkg.torch.onnx.fx_nodeé%linear_2 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_1, %p_ffn_2_weight, %p_ffn_2_bias), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'ffn', 'ffn.2', 'linear_2']Jç
+pkg.torch.onnx.stack_traceÓFile "/tmp/ipykernel_2521/2440346320.py", line 107, in forward
+    x_ffn = self.ffn(x_gat)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+Ù
+val_33
+
+ffn.2.biaslinear_2node_linear_2"AddJõ
+	namespaceç: __main__.SatelliteGATNetwork/ffn: torch.nn.modules.container.Sequential/ffn.2: torch.nn.modules.linear.Linear/linear_2: aten.linear.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J©
+pkg.torch.onnx.fx_nodeé%linear_2 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_1, %p_ffn_2_weight, %p_ffn_2_bias), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'ffn', 'ffn.2', 'linear_2']Jç
+pkg.torch.onnx.stack_traceÓFile "/tmp/ipykernel_2521/2440346320.py", line 107, in forward
+    x_ffn = self.ffn(x_gat)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+é
+val_29
+linear_2add_14node_add_14"AddJC
+	namespace6: __main__.SatelliteGATNetwork/add_14: aten.add.TensorJU
+pkg.torch.onnx.class_hierarchy3['__main__.SatelliteGATNetwork', 'aten.add.Tensor']Jä
+pkg.torch.onnx.fx_nodep%add_14 : [num_users=1] = call_function[target=torch.ops.aten.add.Tensor](args = (%elu, %linear_2), kwargs = {})J,
+pkg.torch.onnx.name_scopes['', 'add_14']Jà
+pkg.torch.onnx.stack_tracejFile "/tmp/ipykernel_2521/2440346320.py", line 108, in forward
+    x_norm = self.layer_norm(x_gat + x_ffn)
+ 
+add_14
+layer_norm.weight
+layer_norm.bias
+layer_normnode_layer_norm"LayerNormalization*
+
+stash_type†*
+epsilon¨≈'7†*
+axisˇˇˇˇˇˇˇˇˇ†JÑ
+	namespacew: __main__.SatelliteGATNetwork/layer_norm: torch.nn.modules.normalization.LayerNorm/layer_norm: aten.layer_norm.defaultJâ
+pkg.torch.onnx.class_hierarchyg['__main__.SatelliteGATNetwork', 'torch.nn.modules.normalization.LayerNorm', 'aten.layer_norm.default']JÕ
+pkg.torch.onnx.fx_node≤%layer_norm : [num_users=1] = call_function[target=torch.ops.aten.layer_norm.default](args = (%add_14, [32], %p_layer_norm_weight, %p_layer_norm_bias, 1e-05, False), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'layer_norm', 'layer_norm']Jã
+pkg.torch.onnx.stack_traceÏFile "/tmp/ipykernel_2521/2440346320.py", line 108, in forward
+    x_norm = self.layer_norm(x_gat + x_ffn)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/normalization.py", line 228, in forward
+    return F.layer_norm(
+¬
+
+layer_norm
+val_24mean_1node_mean_1"
+ReduceMean*
+noop_with_empty_axes †*
+keepdims †JA
+	namespace4: __main__.SatelliteGATNetwork/mean_1: aten.mean.dimJS
+pkg.torch.onnx.class_hierarchy1['__main__.SatelliteGATNetwork', 'aten.mean.dim']Jâ
+pkg.torch.onnx.fx_nodeo%mean_1 : [num_users=1] = call_function[target=torch.ops.aten.mean.dim](args = (%layer_norm, [1]), kwargs = {})J,
+pkg.torch.onnx.name_scopes['', 'mean_1']Jä
+pkg.torch.onnx.stack_tracelFile "/tmp/ipykernel_2521/2440346320.py", line 110, in forward
+    debris_pooled = torch.mean(x_norm, dim=1)
+√
+mean_1
+host_tensorcat_1
+node_cat_1"Concat*
+axis†JC
+	namespace6: __main__.SatelliteGATNetwork/cat_1: aten.cat.defaultJV
+pkg.torch.onnx.class_hierarchy4['__main__.SatelliteGATNetwork', 'aten.cat.default']Jï
+pkg.torch.onnx.fx_node{%cat_1 : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%mean_1, %host_tensor], 1), kwargs = {})J+
+pkg.torch.onnx.name_scopes['', 'cat_1']J°
+pkg.torch.onnx.stack_traceÇFile "/tmp/ipykernel_2521/2440346320.py", line 112, in forward
+    combined_state = torch.cat([debris_pooled, host_tensor], dim=1)
+≠	
+cat_1
+policy_hidden.0.weight
+policy_hidden.0.biaslinear_3node_linear_3"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †JØ
+	namespace°: __main__.SatelliteGATNetwork/policy_hidden: torch.nn.modules.container.Sequential/policy_hidden.0: torch.nn.modules.linear.Linear/linear_3: aten.linear.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']Jº
+pkg.torch.onnx.fx_node°%linear_3 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%cat_1, %p_policy_hidden_0_weight, %p_policy_hidden_0_bias), kwargs = {})JR
+pkg.torch.onnx.name_scopes4['', 'policy_hidden', 'policy_hidden.0', 'linear_3']J™
+pkg.torch.onnx.stack_traceãFile "/tmp/ipykernel_2521/2440346320.py", line 113, in forward
+    hidden_features = self.policy_hidden(combined_state)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+Ü
+linear_3relu_2node_relu_2"ReluJ≠
+	namespaceü: __main__.SatelliteGATNetwork/policy_hidden: torch.nn.modules.container.Sequential/policy_hidden.1: torch.nn.modules.activation.ReLU/relu_2: aten.relu.defaultJ•
+pkg.torch.onnx.class_hierarchyÇ['__main__.SatelliteGATNetwork', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_2 : [num_users=2] = call_function[target=torch.ops.aten.relu.default](args = (%linear_3,), kwargs = {})JP
+pkg.torch.onnx.name_scopes2['', 'policy_hidden', 'policy_hidden.1', 'relu_2']J™
+pkg.torch.onnx.stack_traceãFile "/tmp/ipykernel_2521/2440346320.py", line 113, in forward
+    hidden_features = self.policy_hidden(combined_state)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+π
+relu_2
+discrete_head.weight
+discrete_head.biasdiscrete_logitsnode_linear_4"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †Jw
+	namespacej: __main__.SatelliteGATNetwork/discrete_head: torch.nn.modules.linear.Linear/linear_4: aten.linear.defaultJ{
+pkg.torch.onnx.class_hierarchyY['__main__.SatelliteGATNetwork', 'torch.nn.modules.linear.Linear', 'aten.linear.default']Jπ
+pkg.torch.onnx.fx_nodeû%linear_4 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_2, %p_discrete_head_weight, %p_discrete_head_bias), kwargs = {})J?
+pkg.torch.onnx.name_scopes!['', 'discrete_head', 'linear_4']J¨
+pkg.torch.onnx.stack_traceçFile "/tmp/ipykernel_2521/2440346320.py", line 115, in forward
+    discrete_output = self.discrete_head(hidden_features)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+Ã
+relu_2
+continuous_head.weight
+continuous_head.biascontinuous_actionsnode_linear_5"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †Jy
+	namespacel: __main__.SatelliteGATNetwork/continuous_head: torch.nn.modules.linear.Linear/linear_5: aten.linear.defaultJ{
+pkg.torch.onnx.class_hierarchyY['__main__.SatelliteGATNetwork', 'torch.nn.modules.linear.Linear', 'aten.linear.default']JΩ
+pkg.torch.onnx.fx_node¢%linear_5 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_2, %p_continuous_head_weight, %p_continuous_head_bias), kwargs = {})JA
+pkg.torch.onnx.name_scopes#['', 'continuous_head', 'linear_5']J∞
+pkg.torch.onnx.stack_traceëFile "/tmp/ipykernel_2521/2440346320.py", line 116, in forward
+    continuous_output = self.continuous_head(hidden_features)
+  File "/usr/local/lib/python3.13/dist-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+main_graph*ö Bdebris_embed.biasJÄo¡Ω IÇæ∆ÆæB>=7si>ŸâæîéΩE&æYS>⁄ìæNÿúΩ#xñæjT¥=:xOæÅÜvæg$=jû>'–∆=˝iûæ8ŸÜ<≠v>≥ä@æ‡ﬂΩﬂ√2æÀã>JÆæyIü>èBÎΩ ¸Xæ=>Îsùæ˝¥·=*\@Bgat_layer.aj)
+locationsatellite_gat_model.onnx.dataj
+offset0j
+length512p*ì@B
+ffn.0.biasJÄÔ[=“_#=˘¿NΩŒ‡=$Ìæ6ª‚;wìº!ã3>tN>√\æÜ‡ä=‘»Í<W=†Ωö8">EFΩ=ø•íΩh?≥Ω]¥>ORO='*=îo
+>^wﬂ=„Ωü=“Ø0>iÀ<ôπ¡ºêæêÉWº(ïJ=Iâºõ◊:ª[Û=Dˇ*>ny©=¸ÖYΩÀÌΩÍÇ„=Ë #=Ü&±Ω§HŸ<√RáΩ—ıÊΩ˝ºØ0ÒΩÅ£ÊΩﬁWÚΩƒ>&»i=1öS=L4>†∑=o°æÅ{4æyÍ=@Â“Ω…s,æΩ´'æ ∆ëº◊SΩ=H>]-Ω
+∑Ö∫zÍ4Ω^}æ*ì B
+ffn.2.biasJÄ 4Äº<t˚Ω@èŸªﬂΩG=¯DÏΩ∏1ûº‡••ºÇﬂü=Xß‘<4ëæ=Ä”cªjÅΩå¥£Ω@:ûºÄ k<Í^ßΩ‹ì˜Ω ∑aºTΩxÇã=Ï¯Û=ÙkŒ=∏l€º,íOΩ∂£àΩºNY=X∂&=lÎ§Ωp˛ÌΩå>ÅΩ∞∆§=*ö Blayer_norm.weightJÄ  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?  Ä?*ò Blayer_norm.biasJÄ                                                                                                                                *eJBpolicy_hidden.0.biasj)
+locationsatellite_gat_model.onnx.dataj
+offset512j
+length296p*hJBdiscrete_head.weightj)
+locationsatellite_gat_model.onnx.dataj
+offset808j
+length2072p*6Bdiscrete_head.biasJ•ñò=lú=©EöΩ\˚L=Ré£Ω ¨Ω˛ôSΩ*jJBcontinuous_head.weightj)
+locationsatellite_gat_model.onnx.dataj
+offset2880j
+length296p* Bcontinuous_head.biasJüMÕ=*b  Bgat_layer.Wj)
+locationsatellite_gat_model.onnx.dataj
+offset3176j
+length8192p*mJ%Bpolicy_hidden.0.weightj)
+locationsatellite_gat_model.onnx.dataj
+offset11368j
+length10952p*[ Bval_3j)
+locationsatellite_gat_model.onnx.dataj
+offset22320j
+length1024p*ö Bunsqueeze_2JÄ                                                                                                                                                                                                                                                                *6Bval_15J(                                   *6Bval_22J(                                   *Bval_24J       *\ @Bval_30j)
+locationsatellite_gat_model.onnx.dataj
+offset23344j
+length8192p*\@ Bval_32j)
+locationsatellite_gat_model.onnx.dataj
+offset31536j
+length8192p*Bval_7J       *Bval_8J       Zﬂ
+debris_tensor
+
+
+batch_size
+
+"=
+/pkg.torch.export.graph_signature.InputSpec.kind
+USER_INPUT"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namedebris_tensorZ◊
+host_tensor
+
+
+batch_size
+"=
+/pkg.torch.export.graph_signature.InputSpec.kind
+USER_INPUT"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"0
+!pkg.torch.onnx.original_node_namehost_tensorbë
+discrete_logits
+
+
+"?
+0pkg.torch.export.graph_signature.OutputSpec.kindUSER_OUTPUT"-
+!pkg.torch.onnx.original_node_namelinear_4bî
+continuous_actions
+
+
+"?
+0pkg.torch.export.graph_signature.OutputSpec.kindUSER_OUTPUT"-
+!pkg.torch.onnx.original_node_namelinear_5j÷
+debris_embed.bias
+
+
+ "<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"8
+!pkg.torch.onnx.original_node_namep_debris_embed_biasjŒ
+gat_layer.a
+
+
+@"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namep_gat_layer_aj»
+
+ffn.0.bias
+
+
+@"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_ffn_0_biasj»
+
+ffn.2.bias
+
+
+ "<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_ffn_2_biasj÷
+layer_norm.weight
+
+
+ "<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"8
+!pkg.torch.onnx.original_node_namep_layer_norm_weightj“
+layer_norm.bias
+
+
+ "<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"6
+!pkg.torch.onnx.original_node_namep_layer_norm_biasj‹
+policy_hidden.0.bias
+
+
+J"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone";
+!pkg.torch.onnx.original_node_namep_policy_hidden_0_biasj‡
+discrete_head.weight
+
+
+J"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone";
+!pkg.torch.onnx.original_node_namep_discrete_head_weightjÿ
+discrete_head.bias
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"9
+!pkg.torch.onnx.original_node_namep_discrete_head_biasj‰
+continuous_head.weight
+
+
+J"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"=
+!pkg.torch.onnx.original_node_namep_continuous_head_weightj‹
+continuous_head.bias
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone";
+!pkg.torch.onnx.original_node_namep_continuous_head_biasj“
+gat_layer.W
+
+
+ 
+ "<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namep_gat_layer_wj‰
+policy_hidden.0.weight
+
+J
+%"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"=
+!pkg.torch.onnx.original_node_namep_policy_hidden_0_weightjX
+val_3
+
+
+ "?
+$pkg.onnxscript.optimizer.folded_from['debris_embed.weight']jÇ
+unsqueeze_2
+
+
+
+
+ "[
+$pkg.onnxscript.optimizer.folded_from3['gat_layer.bias', 'unsqueeze_1', 'val_6', 'val_7']jp
+val_15
+
+
+"Z
+$pkg.onnxscript.optimizer.folded_from2['val_10', 'val_11', 'val_12', 'val_13', 'val_14']jp
+val_22
+
+
+"Z
+$pkg.onnxscript.optimizer.folded_from2['val_17', 'val_18', 'val_19', 'val_20', 'val_21']jQ
+val_24
+
+
+";
+$pkg.onnxscript.optimizer.folded_from['val_23', 'val_5']jR
+val_30
+
+ 
+@"8
+$pkg.onnxscript.optimizer.folded_from['ffn.0.weight']jR
+val_32
+
+@
+ "8
+$pkg.onnxscript.optimizer.folded_from['ffn.2.weight']j
+val_7
+
+
+j
+val_8
+
+
+j%
+val_4
+
+
+batch_size
+
+ j&
+linear
+
+
+batch_size
+
+ j$
+relu
+
+
+batch_size
+
+ j-
+	unsqueeze 
+
+
+batch_size
+
+
+ j 
+matmul
+
+
+
+
+ j 
+add_13
+
+
+
+
+ j)
+unsqueeze_3
+
+
+
+
+
+ j$
+expand
+
+
+
+
+
+ j)
+unsqueeze_4
+
+
+
+
+
+ j&
+expand_1
+
+
+
+
+
+ j!
+cat
+
+
+
+
+
+@j 
+einsum
+
+
+
+
+j$
+
+leaky_relu
+
+
+
+
+j!
+softmax
+
+
+
+
+j"
+matmul_1
+
+
+
+
+ j
+mean
+
+
+
+ j
+val_29
+
+
+
+ j
+val_31
+
+
+
+@j
+linear_1
+
+
+
+@j
+relu_1
+
+
+
+@j
+val_33
+
+
+
+ j
+linear_2
+
+
+
+ j
+add_14
+
+
+
+ j 
+
+layer_norm
+
+
+
+ j
+mean_1
+
+
+ j
+cat_1
+
+
+%j
+linear_3
+
+
+Jj
+relu_2
+
+
+JÇ‹
+0pkg.torch.export.ExportedProgram.graph_signatureß
+# inputs
+p_debris_embed_weight: PARAMETER target='debris_embed.weight'
+p_debris_embed_bias: PARAMETER target='debris_embed.bias'
+p_gat_layer_w: PARAMETER target='gat_layer.W'
+p_gat_layer_bias: PARAMETER target='gat_layer.bias'
+p_gat_layer_a: PARAMETER target='gat_layer.a'
+p_ffn_0_weight: PARAMETER target='ffn.0.weight'
+p_ffn_0_bias: PARAMETER target='ffn.0.bias'
+p_ffn_2_weight: PARAMETER target='ffn.2.weight'
+p_ffn_2_bias: PARAMETER target='ffn.2.bias'
+p_layer_norm_weight: PARAMETER target='layer_norm.weight'
+p_layer_norm_bias: PARAMETER target='layer_norm.bias'
+p_policy_hidden_0_weight: PARAMETER target='policy_hidden.0.weight'
+p_policy_hidden_0_bias: PARAMETER target='policy_hidden.0.bias'
+p_discrete_head_weight: PARAMETER target='discrete_head.weight'
+p_discrete_head_bias: PARAMETER target='discrete_head.bias'
+p_continuous_head_weight: PARAMETER target='continuous_head.weight'
+p_continuous_head_bias: PARAMETER target='continuous_head.bias'
+debris_tensor: USER_INPUT
+host_tensor: USER_INPUT
+
+# outputs
+linear_4: USER_OUTPUT
+linear_5: USER_OUTPUT
+ÇT
+2pkg.torch.export.ExportedProgram.range_constraints{s43: VR[1, 2], s91: VR[1, 2]}B
+ 

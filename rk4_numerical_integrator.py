@@ -1,9 +1,9 @@
+
 from datetime import datetime, timedelta, timezone
 import logging
 import math
 import numpy as np
 import pymap3d as pm
-import pymsis
 import satkit as sk
 
 # Silence pymap3d and root logging warnings
@@ -51,7 +51,7 @@ def catalog_row_to_eci(
 
 
 # Testing SGP4
-date = datetime(2026, 8, 29, 8, 5, 41, 296128)
+date = datetime(2025, 12, 31, 16, 35, 0, 0)
 r_sat, v_sat = catalog_row_to_eci(
     eccentricity=0.2,
     inclination=53,
@@ -166,61 +166,113 @@ def itrf_to_j2000_pos(r_sat_itrf, t):
     return r_sat_itrf @ R
 
 
+# Atmosphere model lookup table
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+t_start = np.datetime64("2025-12-31T16:35:00")
+
+with np.load("lookup.npz") as archive:
+    ln_rho_grid = archive["ln_rho_grid"]
+    time_secs = archive["time_secs"]
+    lons = archive["lons"]
+    lats = archive["lats"]
+    alts = archive["alts"]
+
+
+def interpolate_density(t_query, lon, lat, alt):
+    if isinstance(t_query, np.datetime64):
+        t_sec = float((t_query - t_start) / np.timedelta64(1, "s"))
+    else:
+        t_sec = float(t_query)
+
+    lon = ((lon + 180.0) % 360.0) - 180.0
+
+    # Lower (0) and upper (1) grid indices
+    it0 = int(np.clip(np.searchsorted(time_secs, t_sec, side="right") - 1, 0, len(time_secs) - 2))
+    ilon0 = int(np.clip(np.searchsorted(lons, lon, side="right") - 1, 0, len(lons) - 2))
+    ilat0 = int(np.clip(np.searchsorted(lats, lat, side="right") - 1, 0, len(lats) - 2))
+    ialt0 = int(np.clip(np.searchsorted(alts, alt, side="right") - 1, 0, len(alts) - 2))
+
+    it1, ilon1, ilat1, ialt1 = it0 + 1, ilon0 + 1, ilat0 + 1, ialt0 + 1
+
+    # Normalized weights [0, 1]
+    wt = np.clip((t_sec - time_secs[it0]) / (time_secs[it1] - time_secs[it0]), 0.0, 1.0)
+    wlon = np.clip((lon - lons[ilon0]) / (lons[ilon1] - lons[ilon0]), 0.0, 1.0)
+    wlat = np.clip((lat - lats[ilat0]) / (lats[ilat1] - lats[ilat0]), 0.0, 1.0)
+    walt = np.clip((alt - alts[ialt0]) / (alts[ialt1] - alts[ialt0]), 0.0, 1.0)
+
+    # Round 1: Collapse Altitude
+    c000 = lerp(ln_rho_grid[it0, ilon0, ilat0, ialt0], ln_rho_grid[it0, ilon0, ilat0, ialt1], walt)
+    c001 = lerp(ln_rho_grid[it0, ilon0, ilat1, ialt0], ln_rho_grid[it0, ilon0, ilat1, ialt1], walt)
+    c010 = lerp(ln_rho_grid[it0, ilon1, ilat0, ialt0], ln_rho_grid[it0, ilon1, ilat0, ialt1], walt)
+    c011 = lerp(ln_rho_grid[it0, ilon1, ilat1, ialt0], ln_rho_grid[it0, ilon1, ilat1, ialt1], walt)
+    c100 = lerp(ln_rho_grid[it1, ilon0, ilat0, ialt0], ln_rho_grid[it1, ilon0, ilat0, ialt1], walt)
+    c101 = lerp(ln_rho_grid[it1, ilon0, ilat1, ialt0], ln_rho_grid[it1, ilon0, ilat1, ialt1], walt)
+    c110 = lerp(ln_rho_grid[it1, ilon1, ilat0, ialt0], ln_rho_grid[it1, ilon1, ilat0, ialt1], walt)
+    c111 = lerp(ln_rho_grid[it1, ilon1, ilat1, ialt0], ln_rho_grid[it1, ilon1, ilat1, ialt1], walt)
+
+    # Round 2: Collapse Latitude
+    d00 = lerp(c000, c001, wlat)
+    d01 = lerp(c010, c011, wlat)
+    d10 = lerp(c100, c101, wlat)
+    d11 = lerp(c110, c111, wlat)
+
+    # Round 3: Collapse Longitude
+    e0 = lerp(d00, d01, wlon)
+    e1 = lerp(d10, d11, wlon)
+
+    # Round 4: Collapse Time
+    return float(np.exp(lerp(e0, e1, wt)))
+
+
 # This one is for efficiency
-saved_density = 0
+saved_density = 0.0
 
 
-def atmospheric_drag(r_sat, v_sat, dragCoeff, A, m, calculate):
-  global saved_density
+def atmospheric_drag(r_sat, v_sat, dragCoeff, A, m, date, calculate):
+    global saved_density
 
-  # Calculate atmospheric density
-  if calculate == True:
-    alt_km = np.linalg.norm(r_sat) - radius_earth_equatorial
+    # Calculate atmospheric density only once per RK4 step
+    if calculate:
+        t = date.replace(tzinfo=timezone.utc).timestamp()
 
-    match alt_km:
-      case h if h > 1000.0:
-        density = 0.0
-      case h if h <= 0.0:
-        density = 1.225
-      case h if h < 100.0:
-        density = 1.225 * math.exp(-(h - 0.0) / 7.249)
-      case h if h < 150.0:
-        density = 5.297e-7 * math.exp(-(h - 100.0) / 5.877)
-      case h if h < 200.0:
-        density = 2.070e-9 * math.exp(-(h - 150.0) / 22.523)
-      case h if h < 300.0:
-        density = 2.789e-10 * math.exp(-(h - 200.0) / 37.105)
-      case h if h < 400.0:
-        density = 2.418e-11 * math.exp(-(h - 300.0) / 53.628)
-      case h if h < 500.0:
-        density = 3.725e-12 * math.exp(-(h - 400.0) / 58.515)
-      case h if h < 600.0:
-        density = 6.967e-13 * math.exp(-(h - 500.0) / 63.822)
-      case h if h < 700.0:
-        density = 1.454e-13 * math.exp(-(h - 600.0) / 71.835)
-      case h if h < 800.0:
-        density = 3.614e-14 * math.exp(-(h - 700.0) / 88.667)
-      case h if h < 900.0:
-        density = 1.170e-14 * math.exp(-(h - 800.0) / 124.640)
-      case _:
-        density = 5.245e-15 * math.exp(-(alt_km - 900.0) / 181.050)
+        # Convert satellite position from GCRF/J2000 to ITRF
+        position_itrf = j2000_to_itrf_pos(r_sat, t)
 
-    saved_density = density
-  else:
-    density = saved_density
+        # Convert ITRF position to geodetic coordinates
+        lat, lon, alt_m = pm.ecef2geodetic(
+            position_itrf[0] * 1000.0,
+            position_itrf[1] * 1000.0,
+            position_itrf[2] * 1000.0,
+        )
 
-  # Calculate relative velocity for drag equation
-  v_rel_atm = v_sat - np.cross(omega_earth, r_sat)
-  drag = (
-      -0.5
-      * density
-      * dragCoeff
-      * (A / m)
-      * (np.linalg.norm(v_rel_atm) * 1000)
-      * (v_rel_atm * 1000)
-  )
-  return drag / 1000.0
+        alt_km = alt_m / 1000.0
 
+        # Convert date to seconds relative to atmosphere lookup start
+        t_query = np.datetime64(date.replace(tzinfo=None), "ns")
+
+        # Interpolate atmospheric density (kg/m^3)
+        density = interpolate_density(t_query, lon, lat, alt_km)
+
+        saved_density = density
+    else:
+        density = saved_density
+
+    # Calculate relative velocity for drag equation
+    v_rel_atm = v_sat - np.cross(omega_earth, r_sat)
+
+    drag = (
+        -0.5
+        * density
+        * dragCoeff
+        * (A / m)
+        * (np.linalg.norm(v_rel_atm) * 1000)
+        * (v_rel_atm * 1000)
+    )
+
+    return drag / 1000.0
 
 
 # Add SRP after done
@@ -228,7 +280,7 @@ def compute_total_acceleration(r_sat, v_sat, date, calculate):
   a_2b = twoBody(r_sat)
   a_j2 = j2(r_sat, date)
   a_drag = atmospheric_drag(
-      r_sat, v_sat, 2.2, 0.055, 12, calculate
+      r_sat, v_sat, 2.2, 0.055, 12, date, calculate
   )  # Tune later
   return a_2b + a_j2 + a_drag
 
@@ -270,15 +322,15 @@ def rk4(r_sat, v_sat, date, dt):
 
   return output_r, output_v
 
-
-dt = 1.0
-steps = 10000
-print(f"Starting Position (km): {r_sat}")
-for step in range(steps):
-  r_sat, v_sat = rk4(r_sat, v_sat, date, dt)
-  date += timedelta(seconds=dt)
-  if step % 10 == 0:
-    print(
-        f"Step {step}: Pos = {r_sat} km | Alt ="
-        f" {np.linalg.norm(r_sat) - radius_earth_equatorial:.2f} km"
-    )
+def test():
+    dt = 1.0
+    steps = 10000
+    print(f"Starting Position (km): {r_sat}")
+    for step in range(steps):
+        r_sat, v_sat = rk4(r_sat, v_sat, date, dt)
+        date += timedelta(seconds=dt)
+        if step % 10 == 0:
+            print(
+                f"Step {step}: Pos = {r_sat} km | Alt ="
+                f" {np.linalg.norm(r_sat) - radius_earth_equatorial:.2f} km"
+            )

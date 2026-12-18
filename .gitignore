@@ -5,3 +5,4 @@ dataset.db
 dataset.sql
 dataset.csv
 vizard_output/
+lookup_72h.npz

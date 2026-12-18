@@ -40,7 +40,8 @@ def sgp4(
     return (q_teme2gcrf * pos_teme), (q_teme2gcrf * vel_teme)
 
 #Testing SGP4
-date = datetime(2026, 8, 29, 8, 5, 41, 296128)
+date = datetime(2025, 12, 31, 16, 35, 0)
+
 r_sat, v_sat = sgp4(
     eccentricity=0.2,
     inclination=53,
