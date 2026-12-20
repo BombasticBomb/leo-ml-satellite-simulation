@@ -185,7 +185,7 @@ def lerp(a, b, t):
 
 t_start = np.datetime64("2025-12-31T16:35:00")
 
-with np.load("lookup.npz") as archive:
+with np.load("lookup_72h.npz") as archive:
     ln_rho_grid = archive["ln_rho_grid"]
     time_secs = archive["time_secs"]
     lons = archive["lons"]
@@ -338,8 +338,8 @@ r_sat_m, v_sat_m = sgp4(
     argp=88.03,
 )
 
-dt = 30
-steps = int((72 * 60 * 60) / dt)
+dt = 5.0
+steps = int((24 * 60 * 60) / dt)
 
 # Custom Integrator (convert initial state from m -> km)
 r_sat_custom = r_sat_m / 1000.0
@@ -381,7 +381,7 @@ vel_err_ms = np.linalg.norm(v_sat_satkit[1:] - vel_custom, axis=1) * 1000.0
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
 ax1.plot(time_hours, pos_err_m, color="cyan")
 ax1.set_ylabel("Position Error (m)")
-ax1.set_title("Position & Velocity Error Over 72 Hours")
+ax1.set_title("Position & Velocity Error Over 24 Hours")
 ax1.grid(True, alpha=0.3)
 
 ax2.plot(time_hours, vel_err_ms, color="red")
