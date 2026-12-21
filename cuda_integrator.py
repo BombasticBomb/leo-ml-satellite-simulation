@@ -1,0 +1,1333 @@
+
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import torch
+import satkit as sk
+
+
+# ============================================================
+# GLOBAL CONSTANTS
+# ============================================================
+
+EARTH_RADIUS = 6378.1366       # km
+EARTH_MU = 398600.435507        # km^3/s^2
+EARTH_J2 = 1.08262668e-3
+
+OMEGA_EARTH = np.array([
+    0.0,
+    0.0,
+    7.2921159e-5
+])
+
+WGS84_A = 6378.137
+WGS84_F = 1.0 / 298.257223563
+WGS84_E2 = WGS84_F * (2.0 - WGS84_F)
+
+
+# ============================================================
+# DATE UTILITIES
+# ============================================================
+
+def normalize_date(date):
+
+    if date.tzinfo is not None:
+        return date.astimezone(
+            timezone.utc
+        ).replace(tzinfo=None)
+
+    return date
+
+
+# ============================================================
+# ATMOSPHERE MODEL
+# ============================================================
+
+class AtmosphereModel:
+
+    """
+    Four-dimensional atmospheric density lookup model.
+
+    Dimensions:
+        time
+        longitude
+        latitude
+        altitude
+
+    Density is stored as natural logarithm of density.
+
+    All interpolation calculations run on the selected
+    PyTorch device (CUDA by default).
+    """
+
+    def __init__(
+        self,
+        atmosphere_file="lookup.npz",
+        device="cuda",
+        dtype=torch.float64,
+        t_start="2025-12-31T16:35:00"
+    ):
+
+        self.device = torch.device(device)
+        self.dtype = dtype
+
+        if (
+            self.device.type == "cuda"
+            and not torch.cuda.is_available()
+        ):
+            raise RuntimeError(
+                "CUDA requested but unavailable."
+            )
+
+        # Normalize epoch to timezone-naive UTC
+        if isinstance(t_start, str):
+            t_start = datetime.fromisoformat(
+                t_start.replace("Z", "+00:00")
+            )
+
+        self.t_start = normalize_date(t_start)
+
+        # Load atmospheric lookup table
+        with np.load(atmosphere_file) as archive:
+
+            ln_rho = archive["ln_rho_grid"]
+            time_secs = archive["time_secs"]
+            lons = archive["lons"]
+            lats = archive["lats"]
+            alts = archive["alts"]
+
+        # Validate lookup dimensions
+        expected_shape = (
+            len(time_secs),
+            len(lons),
+            len(lats),
+            len(alts)
+        )
+
+        if ln_rho.shape != expected_shape:
+            raise ValueError(
+                f"Atmosphere grid shape {ln_rho.shape} "
+                f"does not match expected {expected_shape}."
+            )
+
+        # Grid dimensions required by flattened indexing
+        self.ntime = len(time_secs)
+        self.nlon = len(lons)
+        self.nlat = len(lats)
+        self.nalt = len(alts)
+
+        # Transfer lookup arrays to the selected device
+        self.ln_rho_grid = torch.as_tensor(
+            ln_rho,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.time_secs = torch.as_tensor(
+            time_secs,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.lons = torch.as_tensor(
+            lons,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.lats = torch.as_tensor(
+            lats,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.alts = torch.as_tensor(
+            alts,
+            dtype=dtype,
+            device=self.device
+        )
+
+        # Flatten density grid for indexed interpolation
+        self.ln_rho_flat = self.ln_rho_grid.reshape(-1)
+
+        print(
+            "Atmosphere model loaded. "
+            f"Grid shape: {tuple(self.ln_rho_grid.shape)} "
+            f"Device: {self.device}"
+        )
+
+    # --------------------------------------------------------
+    # LINEAR INTERPOLATION
+    # --------------------------------------------------------
+
+    @staticmethod
+    def lerp(a, b, weight):
+
+        return a + (b - a) * weight
+
+    # --------------------------------------------------------
+    # FIND GRID INDICES
+    # --------------------------------------------------------
+
+    def get_indices(self, grid, values):
+
+        i0 = torch.searchsorted(
+            grid,
+            values.contiguous(),
+            right=True
+        ) - 1
+
+        i0 = torch.clamp(
+            i0,
+            0,
+            len(grid) - 2
+        )
+
+        i1 = i0 + 1
+
+        denominator = grid[i1] - grid[i0]
+
+        weight = (
+            (values - grid[i0]) / denominator
+        )
+
+        weight = torch.clamp(
+            weight,
+            0.0,
+            1.0
+        )
+
+        return i0, i1, weight
+
+    # --------------------------------------------------------
+    # FLAT GRID INDEX
+    # --------------------------------------------------------
+
+    def get_value(
+        self,
+        it,
+        ilon,
+        ilat,
+        ialt
+    ):
+
+        index = (
+            (
+                (
+                    it * self.nlon + ilon
+                ) * self.nlat + ilat
+            ) * self.nalt + ialt
+        )
+
+        return self.ln_rho_flat[index]
+
+    # --------------------------------------------------------
+    # FOUR-DIMENSIONAL INTERPOLATION
+    # --------------------------------------------------------
+
+    def interpolate_density(
+        self,
+        t_sec,
+        lon,
+        lat,
+        alt
+    ):
+
+        # Normalize longitude to [-180, 180)
+
+        lon = torch.remainder(
+            lon + 180.0,
+            360.0
+        ) - 180.0
+
+        # Get interpolation indices and weights
+
+        it0, it1, wt = self.get_indices(
+            self.time_secs,
+            t_sec
+        )
+
+        ilon0, ilon1, wlon = self.get_indices(
+            self.lons,
+            lon
+        )
+
+        ilat0, ilat1, wlat = self.get_indices(
+            self.lats,
+            lat
+        )
+
+        ialt0, ialt1, walt = self.get_indices(
+            self.alts,
+            alt
+        )
+
+        # Read all 16 corners of the interpolation cell
+
+        # Time 0, longitude 0
+
+        c0000 = self.get_value(
+            it0, ilon0, ilat0, ialt0
+        )
+
+        c0001 = self.get_value(
+            it0, ilon0, ilat0, ialt1
+        )
+
+        c0010 = self.get_value(
+            it0, ilon0, ilat1, ialt0
+        )
+
+        c0011 = self.get_value(
+            it0, ilon0, ilat1, ialt1
+        )
+
+        # Time 0, longitude 1
+
+        c0100 = self.get_value(
+            it0, ilon1, ilat0, ialt0
+        )
+
+        c0101 = self.get_value(
+            it0, ilon1, ilat0, ialt1
+        )
+
+        c0110 = self.get_value(
+            it0, ilon1, ilat1, ialt0
+        )
+
+        c0111 = self.get_value(
+            it0, ilon1, ilat1, ialt1
+        )
+
+        # Time 1, longitude 0
+
+        c1000 = self.get_value(
+            it1, ilon0, ilat0, ialt0
+        )
+
+        c1001 = self.get_value(
+            it1, ilon0, ilat0, ialt1
+        )
+
+        c1010 = self.get_value(
+            it1, ilon0, ilat1, ialt0
+        )
+
+        c1011 = self.get_value(
+            it1, ilon0, ilat1, ialt1
+        )
+
+        # Time 1, longitude 1
+
+        c1100 = self.get_value(
+            it1, ilon1, ilat0, ialt0
+        )
+
+        c1101 = self.get_value(
+            it1, ilon1, ilat0, ialt1
+        )
+
+        c1110 = self.get_value(
+            it1, ilon1, ilat1, ialt0
+        )
+
+        c1111 = self.get_value(
+            it1, ilon1, ilat1, ialt1
+        )
+
+        # ----------------------------------------------------
+        # Interpolate altitude
+        # ----------------------------------------------------
+
+        a000 = self.lerp(c0000, c0001, walt)
+        a001 = self.lerp(c0010, c0011, walt)
+
+        a010 = self.lerp(c0100, c0101, walt)
+        a011 = self.lerp(c0110, c0111, walt)
+
+        a100 = self.lerp(c1000, c1001, walt)
+        a101 = self.lerp(c1010, c1011, walt)
+
+        a110 = self.lerp(c1100, c1101, walt)
+        a111 = self.lerp(c1110, c1111, walt)
+
+        # ----------------------------------------------------
+        # Interpolate latitude
+        # ----------------------------------------------------
+
+        b00 = self.lerp(a000, a001, wlat)
+        b01 = self.lerp(a010, a011, wlat)
+
+        b10 = self.lerp(a100, a101, wlat)
+        b11 = self.lerp(a110, a111, wlat)
+
+        # ----------------------------------------------------
+        # Interpolate longitude
+        # ----------------------------------------------------
+
+        c0 = self.lerp(b00, b01, wlon)
+        c1 = self.lerp(b10, b11, wlon)
+
+        # ----------------------------------------------------
+        # Interpolate time
+        # ----------------------------------------------------
+
+        ln_density = self.lerp(
+            c0,
+            c1,
+            wt
+        )
+
+        # Convert log density to kg/m^3
+
+        return torch.exp(ln_density)
+
+
+
+# ============================================================
+# SATELLITE PROPAGATOR
+# ============================================================
+
+class SatellitePropagator:
+
+    """
+    Batched satellite orbit propagator.
+
+    Position units: km
+    Velocity units: km/s
+    Acceleration units: km/s^2
+
+    Satellite states are stored as GPU tensors.
+
+    Supports:
+        - Multiple satellites
+        - SGP4 initialization
+        - Two-body gravity
+        - J2 perturbations
+        - Atmospheric drag
+        - RK4 integration
+    """
+
+    MU = EARTH_MU
+    J2 = EARTH_J2
+    R_EARTH = EARTH_RADIUS
+
+    def __init__(
+        self,
+        positions,
+        velocities,
+        epoch,
+        atmosphere,
+        device="cuda",
+        dtype=torch.float64,
+        drag_coeff=2.2,
+        area=0.055,
+        mass=12.0
+    ):
+
+        self.device = torch.device(device)
+        self.dtype = dtype
+
+        if (
+            self.device.type == "cuda"
+            and not torch.cuda.is_available()
+        ):
+            raise RuntimeError("CUDA is unavailable.")
+
+        if self.device != atmosphere.device:
+            raise ValueError(
+                "Atmosphere and propagator must use the same device."
+            )
+
+        self.atmosphere = atmosphere
+
+        # Initial positions and velocities
+
+        self.r_sat = torch.as_tensor(
+            positions,
+            dtype=dtype,
+            device=self.device
+        ).reshape(-1, 3).contiguous()
+
+        self.v_sat = torch.as_tensor(
+            velocities,
+            dtype=dtype,
+            device=self.device
+        ).reshape(-1, 3).contiguous()
+
+        if self.r_sat.shape != self.v_sat.shape:
+            raise ValueError(
+                "Position and velocity dimensions do not match."
+            )
+
+        self.num_satellites = self.r_sat.shape[0]
+
+        # Simulation time
+
+        self.date = normalize_date(epoch)
+        self.time_elapsed = 0.0
+
+        # Spacecraft properties
+
+        self.drag_coeff = float(drag_coeff)
+        self.area = float(area)
+        self.mass = float(mass)
+
+        # GPU constants
+
+        self.mu = torch.tensor(
+            self.MU,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.j2 = torch.tensor(
+            self.J2,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.earth_radius = torch.tensor(
+            self.R_EARTH,
+            dtype=dtype,
+            device=self.device
+        )
+
+        self.omega = torch.as_tensor(
+            OMEGA_EARTH,
+            dtype=dtype,
+            device=self.device
+        )
+
+        print("--------------------------------")
+        print("SATELLITE PROPAGATOR INITIALIZED")
+        print("--------------------------------")
+        print("Satellites:", self.num_satellites)
+        print("Device:", self.device)
+        print("Epoch:", self.date)
+        print("Data type:", self.dtype)
+
+    # --------------------------------------------------------
+    # INITIALIZE FROM ORBITAL ELEMENTS USING SGP4
+    # --------------------------------------------------------
+
+    @classmethod
+    def from_elements(
+        cls,
+        elements,
+        epoch,
+        atmosphere,
+        initialization="sgp4",
+        device="cuda",
+        dtype=torch.float64,
+        **kwargs
+    ):
+
+        epoch = normalize_date(epoch)
+
+        positions = []
+        velocities = []
+
+        if initialization == "sgp4":
+
+            t_epoch = sk.time(epoch.isoformat())
+
+            for element in elements:
+
+                omm = {
+                    "EPOCH": epoch.isoformat(),
+
+                    "MEAN_MOTION": float(
+                        element["mean_motion"]
+                    ),
+
+                    "ECCENTRICITY": float(
+                        element["eccentricity"]
+                    ),
+
+                    "INCLINATION": float(
+                        element["inclination"]
+                    ),
+
+                    "RA_OF_ASC_NODE": float(
+                        element["raan"]
+                    ),
+
+                    "ARG_OF_PERICENTER": float(
+                        element.get("argp", 0.0)
+                    ),
+
+                    "MEAN_ANOMALY": float(
+                        element["mean_anomaly"]
+                    ),
+
+                    "BSTAR": float(
+                        element["bstar"]
+                    )
+                }
+
+                # SGP4 state in TEME
+
+                pos_teme, vel_teme = sk.sgp4(
+                    omm,
+                    t_epoch
+                )
+
+                # TEME -> GCRF
+
+                rotation = sk.frametransform.rotation(
+                    sk.frame.TEME,
+                    sk.frame.GCRF,
+                    t_epoch
+                )
+
+                pos_gcrf = rotation * pos_teme
+                vel_gcrf = rotation * vel_teme
+
+                # Convert meters to kilometers
+                # Convert meters/second to kilometers/second
+
+                positions.append(
+                    np.asarray(pos_gcrf) / 1000.0
+                )
+
+                velocities.append(
+                    np.asarray(vel_gcrf) / 1000.0
+                )
+
+        elif initialization == "keplerian":
+
+            for element in elements:
+
+                # SatKit Keplerian elements are osculating.
+                # a is in meters; all angles are in radians.
+                kep = sk.kepler(
+                    float(element["a"]),
+                    float(element["eccentricity"]),
+                    float(element["inclination"]),
+                    float(element["raan"]),
+                    float(element["argp"]),
+                    float(element["true_anomaly"])
+                )
+
+                # Osculating Keplerian elements -> GCRF Cartesian state
+
+                pos_gcrf, vel_gcrf = kep.to_pv()
+
+                # Convert meters to kilometers
+                # Convert meters/second to kilometers/second
+
+                positions.append(
+                    np.asarray(pos_gcrf) / 1000.0
+                )
+
+                velocities.append(
+                    np.asarray(vel_gcrf) / 1000.0
+                )
+
+        else:
+            raise ValueError(
+                "initialization must be 'sgp4' or 'keplerian'."
+            )
+
+        return cls(
+            positions=positions,
+            velocities=velocities,
+            epoch=epoch,
+            atmosphere=atmosphere,
+            device=device,
+            dtype=dtype,
+            **kwargs
+        )
+
+    # --------------------------------------------------------
+    # GCRF TO ITRF ROTATION MATRIX
+    # --------------------------------------------------------
+
+    @staticmethod
+    def gcrf_to_itrf_matrix(date):
+
+        t = date.replace(
+            tzinfo=timezone.utc
+        ).timestamp()
+
+        jd = t / 86400.0 + 2440587.5
+
+        T = (jd - 2451545.0) / 36525.0
+
+        arcsec2rad = np.pi / (180.0 * 3600.0)
+
+        # IAU-76 precession
+
+        zeta = (
+            2306.2181 * T
+            + 0.30188 * T**2
+            + 0.017998 * T**3
+        ) * arcsec2rad
+
+        z = (
+            2306.2181 * T
+            + 1.09468 * T**2
+            + 0.018203 * T**3
+        ) * arcsec2rad
+
+        theta = (
+            2004.3109 * T
+            - 0.42665 * T**2
+            - 0.041833 * T**3
+        ) * arcsec2rad
+
+        cz, sz = np.cos(-zeta), np.sin(-zeta)
+        ct, st = np.cos(theta), np.sin(theta)
+        cZ, sZ = np.cos(-z), np.sin(-z)
+
+        P = np.array([
+            [
+                cZ * ct * cz - sZ * sz,
+                -cZ * ct * sz - sZ * cz,
+                -cZ * st
+            ],
+            [
+                sZ * ct * cz + cZ * sz,
+                -sZ * ct * sz + cZ * cz,
+                -sZ * st
+            ],
+            [
+                st * cz,
+                -st * sz,
+                ct
+            ]
+        ])
+
+        # Fundamental arguments
+
+        omega = np.deg2rad(
+            (125.04452 - 1934.136261 * T) % 360.0
+        )
+
+        L_sun = np.deg2rad(
+            (280.4665 + 36000.7698 * T) % 360.0
+        )
+
+        L_mon = np.deg2rad(
+            (218.3165 + 481267.8813 * T) % 360.0
+        )
+
+        # Nutation
+
+        dpsi = (
+            -17.20 * np.sin(omega)
+            -1.32 * np.sin(2.0 * L_sun)
+            -0.23 * np.sin(2.0 * L_mon)
+            +0.21 * np.sin(2.0 * omega)
+        ) * arcsec2rad
+
+        deps = (
+            9.20 * np.cos(omega)
+            +0.57 * np.cos(2.0 * L_sun)
+            +0.10 * np.cos(2.0 * L_mon)
+            -0.09 * np.cos(2.0 * omega)
+        ) * arcsec2rad
+
+        # Mean obliquity
+
+        eps0 = (
+            84381.448
+            -46.8150 * T
+            -0.00059 * T**2
+            +0.001813 * T**3
+        ) * arcsec2rad
+
+        eps = eps0 + deps
+
+        ce0, se0 = np.cos(eps0), np.sin(eps0)
+        ce, se = np.cos(-eps), np.sin(-eps)
+        cp, sp = np.cos(-dpsi), np.sin(-dpsi)
+
+        Rx_e0 = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, ce0, se0],
+            [0.0, -se0, ce0]
+        ])
+
+        Rz_dp = np.array([
+            [cp, sp, 0.0],
+            [-sp, cp, 0.0],
+            [0.0, 0.0, 1.0]
+        ])
+
+        Rx_e = np.array([
+            [1.0, 0.0, 0.0],
+            [0.0, ce, se],
+            [0.0, -se, ce]
+        ])
+
+        N = Rx_e @ Rz_dp @ Rx_e0
+
+        # Greenwich apparent sidereal time
+
+        d = jd - 2451545.0
+
+        gmst = np.deg2rad(
+            (
+                280.46061837
+                +360.98564736629 * d
+                +0.000387933 * T**2
+            ) % 360.0
+        )
+
+        gast = gmst + dpsi * np.cos(eps)
+
+        cg, sg = np.cos(gast), np.sin(gast)
+
+        Rz_gast = np.array([
+            [cg, sg, 0.0],
+            [-sg, cg, 0.0],
+            [0.0, 0.0, 1.0]
+        ])
+
+        return Rz_gast @ N @ P
+
+    # --------------------------------------------------------
+    # GET GPU ROTATION MATRIX
+    # --------------------------------------------------------
+
+    def get_rotation_matrix(self, date):
+
+        matrix = self.gcrf_to_itrf_matrix(date)
+
+        return torch.as_tensor(
+            matrix,
+            dtype=self.dtype,
+            device=self.device
+        )
+
+    # --------------------------------------------------------
+    # TWO-BODY GRAVITY
+    # --------------------------------------------------------
+
+    def two_body(self, r):
+
+        radius = torch.linalg.vector_norm(
+            r,
+            dim=1,
+            keepdim=True
+        )
+
+        acceleration = (
+            -self.mu * r / radius**3
+        )
+
+        return acceleration
+
+    # --------------------------------------------------------
+    # J2 PERTURBATION
+    # --------------------------------------------------------
+
+    def j2_acceleration(self, r, R):
+
+        # GCRF -> ITRF
+
+        r_itrf = r @ R.T
+
+        x = r_itrf[:, 0]
+        y = r_itrf[:, 1]
+        z = r_itrf[:, 2]
+
+        radius = torch.linalg.vector_norm(
+            r_itrf,
+            dim=1
+        )
+
+        ratio = z**2 / radius**2
+
+        constant = (
+            -3.0
+            * self.j2
+            * self.mu
+            * self.earth_radius**2
+        ) / (2.0 * radius**5)
+
+        ax = constant * x * (
+            1.0 - 5.0 * ratio
+        )
+
+        ay = constant * y * (
+            1.0 - 5.0 * ratio
+        )
+
+        az = constant * z * (
+            3.0 - 5.0 * ratio
+        )
+
+        acceleration_itrf = torch.stack(
+            [ax, ay, az],
+            dim=1
+        )
+
+        # ITRF -> GCRF
+
+        acceleration_gcrf = (
+            acceleration_itrf @ R
+        )
+
+        return acceleration_gcrf
+
+    # --------------------------------------------------------
+    # ECEF / ITRF TO GEODETIC COORDINATES
+    # --------------------------------------------------------
+
+    def ecef_to_geodetic(self, position_itrf):
+
+        x = position_itrf[:, 0]
+        y = position_itrf[:, 1]
+        z = position_itrf[:, 2]
+
+        lon = torch.atan2(y, x)
+
+        p = torch.sqrt(
+            x**2 + y**2
+        )
+
+        lat = torch.atan2(
+            z,
+            p * (1.0 - WGS84_E2)
+        )
+
+        # Iterative geodetic latitude solution
+
+        for _ in range(7):
+
+            sin_lat = torch.sin(lat)
+
+            N = WGS84_A / torch.sqrt(
+                1.0 - WGS84_E2 * sin_lat**2
+            )
+
+            alt = (
+                p * torch.cos(lat)
+                + z * torch.sin(lat)
+                - N * (
+                    1.0 - WGS84_E2 * sin_lat**2
+                )
+            )
+
+            denominator = (
+                1.0
+                - WGS84_E2 * N / (N + alt)
+            )
+
+            lat = torch.atan2(
+                z,
+                p * denominator
+            )
+
+        # Final altitude
+
+        sin_lat = torch.sin(lat)
+
+        N = WGS84_A / torch.sqrt(
+            1.0 - WGS84_E2 * sin_lat**2
+        )
+
+        alt = (
+            p * torch.cos(lat)
+            + z * torch.sin(lat)
+            - N * (
+                1.0 - WGS84_E2 * sin_lat**2
+            )
+        )
+
+        lat = torch.rad2deg(lat)
+        lon = torch.rad2deg(lon)
+
+        return lat, lon, alt
+
+    # --------------------------------------------------------
+    # ATMOSPHERIC DRAG
+    # --------------------------------------------------------
+
+    def atmospheric_drag(
+        self,
+        r,
+        v,
+        date,
+        R
+    ):
+
+        # Convert satellite position to ITRF
+
+        r_itrf = r @ R.T
+
+        # Get geodetic coordinates
+
+        lat, lon, alt = self.ecef_to_geodetic(
+            r_itrf
+        )
+
+        # Time relative to atmosphere lookup epoch
+
+        t_sec = (
+            date - self.atmosphere.t_start
+        ).total_seconds()
+
+        t_query = torch.full_like(
+            lat,
+            t_sec
+        )
+
+        # Atmospheric density in kg/m^3
+
+        density = self.atmosphere.interpolate_density(
+            t_query,
+            lon,
+            lat,
+            alt
+        )
+
+        # Atmospheric rotational velocity
+        # v_relative = v_satellite - omega x r
+
+        v_rel = v - torch.linalg.cross(
+            self.omega.expand_as(r),
+            r,
+            dim=1
+        )
+
+        speed = torch.linalg.vector_norm(
+            v_rel,
+            dim=1,
+            keepdim=True
+        )
+
+        # Drag equation
+        #
+        # Position: km
+        # Velocity: km/s
+        # Density: kg/m^3
+        #
+        # Convert velocity to m/s before calculating drag.
+        # Convert acceleration back to km/s^2 afterwards.
+
+        drag = (
+            -0.5
+            * density.unsqueeze(1)
+            * self.drag_coeff
+            * (self.area / self.mass)
+            * (speed * 1000.0)
+            * (v_rel * 1000.0)
+        )
+
+        return drag / 1000.0
+
+    # --------------------------------------------------------
+    # TOTAL ACCELERATION
+    # --------------------------------------------------------
+
+    def acceleration(
+        self,
+        r,
+        v,
+        date
+    ):
+
+        # Calculate Earth orientation
+
+        R = self.get_rotation_matrix(date)
+
+        # Two-body gravity
+
+        a_2body = self.two_body(r)
+
+        # J2 perturbation
+
+        a_j2 = self.j2_acceleration(
+            r,
+            R
+        )
+
+        # Atmospheric drag
+
+        a_drag = self.atmospheric_drag(
+            r,
+            v,
+            date,
+            R
+        )
+
+        # Total acceleration
+
+        return (
+            a_2body
+            + a_j2
+            + a_drag
+        )
+
+    # --------------------------------------------------------
+    # RK4 INTEGRATION
+    # --------------------------------------------------------
+
+    def rk4(self, dt):
+
+        r = self.r_sat
+        v = self.v_sat
+        date = self.date
+
+        half_dt = 0.5 * dt
+
+        # K1
+
+        k1_r = v
+
+        k1_v = self.acceleration(
+            r,
+            v,
+            date
+        )
+
+        # K2
+
+        r2 = r + half_dt * k1_r
+        v2 = v + half_dt * k1_v
+
+        k2_r = v2
+
+        k2_v = self.acceleration(
+            r2,
+            v2,
+            date + timedelta(seconds=half_dt)
+        )
+
+        # K3
+
+        r3 = r + half_dt * k2_r
+        v3 = v + half_dt * k2_v
+
+        k3_r = v3
+
+        k3_v = self.acceleration(
+            r3,
+            v3,
+            date + timedelta(seconds=half_dt)
+        )
+
+        # K4
+
+        r4 = r + dt * k3_r
+        v4 = v + dt * k3_v
+
+        k4_r = v4
+
+        k4_v = self.acceleration(
+            r4,
+            v4,
+            date + timedelta(seconds=dt)
+        )
+
+        # Combine RK4 slopes
+
+        self.r_sat = r + (dt / 6.0) * (
+            k1_r
+            + 2.0 * k2_r
+            + 2.0 * k3_r
+            + k4_r
+        )
+
+        self.v_sat = v + (dt / 6.0) * (
+            k1_v
+            + 2.0 * k2_v
+            + 2.0 * k3_v
+            + k4_v
+        )
+
+        # Update simulation time
+
+        self.date += timedelta(seconds=dt)
+
+        self.time_elapsed += dt
+
+        return self.r_sat, self.v_sat
+
+    # --------------------------------------------------------
+    # PROPAGATE MULTIPLE SATELLITES
+    # --------------------------------------------------------
+
+    def propagate(
+        self,
+        steps,
+        dt=1.0,
+        save_every=None,
+        print_every=None
+    ):
+
+        history = []
+
+        for step in range(steps):
+
+            self.rk4(dt)
+
+            # Save satellite states
+
+            if (
+                save_every is not None
+                and save_every > 0
+                and step % save_every == 0
+            ):
+
+                history.append({
+
+                    "time": self.date,
+
+                    "position": (
+                        self.r_sat.detach()
+                        .cpu()
+                        .numpy()
+                        .copy()
+                    ),
+
+                    "velocity": (
+                        self.v_sat.detach()
+                        .cpu()
+                        .numpy()
+                        .copy()
+                    )
+
+                })
+
+            # Print simulation progress
+
+            if (
+                print_every is not None
+                and print_every > 0
+                and step % print_every == 0
+            ):
+
+                altitudes = (
+                    torch.linalg.vector_norm(
+                        self.r_sat,
+                        dim=1
+                    )
+                    - self.earth_radius
+                )
+
+                print(
+                    f"Step {step}/{steps} | "
+                    f"Time: {self.date} | "
+                    f"Mean altitude: "
+                    f"{altitudes.mean().item():.2f} km | "
+                    f"Min altitude: "
+                    f"{altitudes.min().item():.2f} km | "
+                    f"Max altitude: "
+                    f"{altitudes.max().item():.2f} km"
+                )
+
+        return history
+
+    # --------------------------------------------------------
+    # GET POSITIONS
+    # --------------------------------------------------------
+
+    def get_positions(self):
+
+        return (
+            self.r_sat
+            .detach()
+            .cpu()
+            .numpy()
+            .copy()
+        )
+
+    # --------------------------------------------------------
+    # GET VELOCITIES
+    # --------------------------------------------------------
+
+    def get_velocities(self):
+
+        return (
+            self.v_sat
+            .detach()
+            .cpu()
+            .numpy()
+            .copy()
+        )
+
+    # --------------------------------------------------------
+    # GET ALTITUDES
+    # --------------------------------------------------------
+
+    def get_altitudes(self):
+
+        altitudes = (
+            torch.linalg.vector_norm(
+                self.r_sat,
+                dim=1
+            )
+            - self.earth_radius
+        )
+
+        return (
+            altitudes
+            .detach()
+            .cpu()
+            .numpy()
+            .copy()
+        )
+
+    # --------------------------------------------------------
+    # GET COMPLETE STATE
+    # --------------------------------------------------------
+
+    def get_state(self):
+
+        return {
+
+            "date": self.date,
+
+            "positions": self.get_positions(),
+
+            "velocities": self.get_velocities(),
+
+            "altitudes": self.get_altitudes()
+
+        }
+
+    # --------------------------------------------------------
+    # MOVE SIMULATION TO ANOTHER CUDA DEVICE
+    # --------------------------------------------------------
+
+    def get_device(self):
+
+        return str(self.device)
+
+    # --------------------------------------------------------
+    # PRINT SATELLITE INFORMATION
+    # --------------------------------------------------------
+
+    def print_state(self):
+
+        altitudes = self.get_altitudes()
+
+        print("--------------------------------")
+        print("SATELLITE STATE")
+        print("--------------------------------")
+
+        print("Date:", self.date)
+
+        print("Satellites:", self.num_satellites)
+
+        print("Device:", self.device)
+
+        print("Mean altitude:", np.mean(altitudes), "km")
+
+        print("Minimum altitude:", np.min(altitudes), "km")
+
+        print("Maximum altitude:", np.max(altitudes), "km")
+
+        print("Positions (km):")
+
+        print(self.get_positions())
+
+        print("Velocities (km/s):")
+
+        print(self.get_velocities())
