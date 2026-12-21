@@ -11,7 +11,7 @@ rng = np.random.default_rng(42)
 MU = float(sk.consts.mu_earth)
 RE = float(sk.consts.earth_radius)
 
-EPOCH = sk.time(2025, 12, 31, 16, 35, 0)
+EPOCH = sk.time(2026, 12, 7, 0, 0, 0)
 
 SIMULATION_HOURS = 72.0
 QUERY_HOUR = 9.0

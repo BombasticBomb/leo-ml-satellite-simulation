@@ -1,4 +1,3 @@
-
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -58,6 +57,12 @@ class AtmosphereModel:
 
     All interpolation calculations run on the selected
     PyTorch device (CUDA by default).
+
+    PARALLELISM CHANGE: the time-axis indices/weights are the same
+    for every satellite at a given instant, so they are computed once
+    for ALL half-steps of a propagate() call (using the unchanged
+    get_indices) and passed in as scalars, instead of building a
+    per-satellite time tensor and running searchsorted on it every call.
     """
 
     def __init__(
@@ -227,11 +232,17 @@ class AtmosphereModel:
 
     def interpolate_density(
         self,
-        t_sec,
         lon,
         lat,
-        alt
+        alt,
+        it0,
+        it1,
+        wt
     ):
+
+        # it0, it1, wt: time indices / weight for this instant,
+        # precomputed with get_indices(self.time_secs, t_sec)
+        # (0-d tensors, identical for every satellite).
 
         # Normalize longitude to [-180, 180)
 
@@ -241,11 +252,6 @@ class AtmosphereModel:
         ) - 180.0
 
         # Get interpolation indices and weights
-
-        it0, it1, wt = self.get_indices(
-            self.time_secs,
-            t_sec
-        )
 
         ilon0, ilon1, wlon = self.get_indices(
             self.lons,
@@ -407,6 +413,13 @@ class SatellitePropagator:
         - J2 perturbations
         - Atmospheric drag
         - RK4 integration
+
+    PARALLELISM CHANGE: everything that depends only on time
+    (GCRF->ITRF matrix, atmosphere time indices/weight) is computed
+    once per propagate() call for every RK4 half-step and uploaded to
+    the GPU in one transfer. The RK4 loop then only indexes those
+    tables, so there is no CPU math, no datetime arithmetic and no
+    host<->device copy inside the loop.
     """
 
     MU = EARTH_MU
@@ -421,9 +434,7 @@ class SatellitePropagator:
         atmosphere,
         device="cuda",
         dtype=torch.float64,
-        drag_coeff=2.2,
-        area=0.055,
-        mass=12.0
+        ball_coeff=2.0,
     ):
 
         self.device = torch.device(device)
@@ -470,9 +481,7 @@ class SatellitePropagator:
 
         # Spacecraft properties
 
-        self.drag_coeff = float(drag_coeff)
-        self.area = float(area)
-        self.mass = float(mass)
+        self.ball_coeff = ball_coeff
 
         # GPU constants
 
@@ -499,6 +508,12 @@ class SatellitePropagator:
             dtype=dtype,
             device=self.device
         )
+
+        # Per-propagate lookup tables (built in build_tables)
+        self._R_table = None
+        self._it0 = None
+        self._it1 = None
+        self._wt = None
 
         print("--------------------------------")
         print("SATELLITE PROPAGATOR INITIALIZED")
@@ -642,7 +657,7 @@ class SatellitePropagator:
         )
 
     # --------------------------------------------------------
-    # GCRF TO ITRF ROTATION MATRIX
+    # GCRF TO ITRF ROTATION MATRIX  (unchanged)
     # --------------------------------------------------------
 
     @staticmethod
@@ -790,18 +805,60 @@ class SatellitePropagator:
         return Rz_gast @ N @ P
 
     # --------------------------------------------------------
-    # GET GPU ROTATION MATRIX
+    # BUILD TIME-DEPENDENT TABLES (once per propagate call)
     # --------------------------------------------------------
 
-    def get_rotation_matrix(self, date):
+    def build_tables(self, steps, dt):
 
-        matrix = self.gcrf_to_itrf_matrix(date)
+        # RK4 evaluates the acceleration at three distinct times per
+        # step: t, t + dt/2, t + dt. Over `steps` steps that is
+        # 2*steps + 1 distinct half-step instants; index k = 2*j + {0,1,2}.
 
-        return torch.as_tensor(
-            matrix,
+        n_half = 2 * steps + 1
+
+        matrices = np.empty((n_half, 3, 3))
+        t_sec = np.empty(n_half)
+
+        for k in range(n_half):
+
+            date_k = self.date + timedelta(
+                seconds=0.5 * dt * k
+            )
+
+            # Same function, same math as before, just evaluated
+            # up-front instead of inside every RK4 stage.
+            matrices[k] = self.gcrf_to_itrf_matrix(date_k)
+
+            t_sec[k] = (
+                date_k - self.atmosphere.t_start
+            ).total_seconds()
+
+        self._R_table = torch.as_tensor(
+            matrices,
             dtype=self.dtype,
             device=self.device
         )
+
+        # Time-axis interpolation indices/weights for the
+        # atmosphere, for every half-step at once.
+
+        t_sec = torch.as_tensor(
+            t_sec,
+            dtype=self.dtype,
+            device=self.device
+        )
+
+        self._it0, self._it1, self._wt = self.atmosphere.get_indices(
+            self.atmosphere.time_secs,
+            t_sec
+        )
+
+    def free_tables(self):
+
+        self._R_table = None
+        self._it0 = None
+        self._it1 = None
+        self._wt = None
 
     # --------------------------------------------------------
     # TWO-BODY GRAVITY
@@ -952,7 +1009,7 @@ class SatellitePropagator:
         self,
         r,
         v,
-        date,
+        k,
         R
     ):
 
@@ -966,24 +1023,16 @@ class SatellitePropagator:
             r_itrf
         )
 
-        # Time relative to atmosphere lookup epoch
-
-        t_sec = (
-            date - self.atmosphere.t_start
-        ).total_seconds()
-
-        t_query = torch.full_like(
-            lat,
-            t_sec
-        )
-
         # Atmospheric density in kg/m^3
+        # (time indices/weight for half-step k come from the table)
 
         density = self.atmosphere.interpolate_density(
-            t_query,
             lon,
             lat,
-            alt
+            alt,
+            self._it0[k],
+            self._it1[k],
+            self._wt[k]
         )
 
         # Atmospheric rotational velocity
@@ -1013,8 +1062,7 @@ class SatellitePropagator:
         drag = (
             -0.5
             * density.unsqueeze(1)
-            * self.drag_coeff
-            * (self.area / self.mass)
+            * self.ball_coeff
             * (speed * 1000.0)
             * (v_rel * 1000.0)
         )
@@ -1029,12 +1077,12 @@ class SatellitePropagator:
         self,
         r,
         v,
-        date
+        k
     ):
 
-        # Calculate Earth orientation
+        # Earth orientation for half-step k (precomputed)
 
-        R = self.get_rotation_matrix(date)
+        R = self._R_table[k]
 
         # Two-body gravity
 
@@ -1052,7 +1100,7 @@ class SatellitePropagator:
         a_drag = self.atmospheric_drag(
             r,
             v,
-            date,
+            k,
             R
         )
 
@@ -1068,11 +1116,16 @@ class SatellitePropagator:
     # RK4 INTEGRATION
     # --------------------------------------------------------
 
-    def rk4(self, dt):
+    def rk4(self, dt, j):
 
         r = self.r_sat
         v = self.v_sat
-        date = self.date
+
+        # Table indices for this step: t, t + dt/2, t + dt
+
+        k0 = 2 * j
+        k_mid = 2 * j + 1
+        k1 = 2 * j + 2
 
         half_dt = 0.5 * dt
 
@@ -1083,7 +1136,7 @@ class SatellitePropagator:
         k1_v = self.acceleration(
             r,
             v,
-            date
+            k0
         )
 
         # K2
@@ -1096,7 +1149,7 @@ class SatellitePropagator:
         k2_v = self.acceleration(
             r2,
             v2,
-            date + timedelta(seconds=half_dt)
+            k_mid
         )
 
         # K3
@@ -1109,7 +1162,7 @@ class SatellitePropagator:
         k3_v = self.acceleration(
             r3,
             v3,
-            date + timedelta(seconds=half_dt)
+            k_mid
         )
 
         # K4
@@ -1122,7 +1175,7 @@ class SatellitePropagator:
         k4_v = self.acceleration(
             r4,
             v4,
-            date + timedelta(seconds=dt)
+            k1
         )
 
         # Combine RK4 slopes
@@ -1153,6 +1206,7 @@ class SatellitePropagator:
     # PROPAGATE MULTIPLE SATELLITES
     # --------------------------------------------------------
 
+    @torch.no_grad()
     def propagate(
         self,
         steps,
@@ -1163,64 +1217,74 @@ class SatellitePropagator:
 
         history = []
 
-        for step in range(steps):
+        # Build all time-dependent tables once, up front
 
-            self.rk4(dt)
+        self.build_tables(steps, dt)
 
-            # Save satellite states
+        try:
 
-            if (
-                save_every is not None
-                and save_every > 0
-                and step % save_every == 0
-            ):
+            for step in range(steps):
 
-                history.append({
+                self.rk4(dt, step)
 
-                    "time": self.date,
+                # Save satellite states
 
-                    "position": (
-                        self.r_sat.detach()
-                        .cpu()
-                        .numpy()
-                        .copy()
-                    ),
+                if (
+                    save_every is not None
+                    and save_every > 0
+                    and step % save_every == 0
+                ):
 
-                    "velocity": (
-                        self.v_sat.detach()
-                        .cpu()
-                        .numpy()
-                        .copy()
+                    history.append({
+
+                        "time": self.date,
+
+                        "position": (
+                            self.r_sat.detach()
+                            .cpu()
+                            .numpy()
+                            .copy()
+                        ),
+
+                        "velocity": (
+                            self.v_sat.detach()
+                            .cpu()
+                            .numpy()
+                            .copy()
+                        )
+
+                    })
+
+                # Print simulation progress
+
+                if (
+                    print_every is not None
+                    and print_every > 0
+                    and step % print_every == 0
+                ):
+
+                    altitudes = (
+                        torch.linalg.vector_norm(
+                            self.r_sat,
+                            dim=1
+                        )
+                        - self.earth_radius
                     )
 
-                })
-
-            # Print simulation progress
-
-            if (
-                print_every is not None
-                and print_every > 0
-                and step % print_every == 0
-            ):
-
-                altitudes = (
-                    torch.linalg.vector_norm(
-                        self.r_sat,
-                        dim=1
+                    print(
+                        f"Step {step}/{steps} | "
+                        f"Time: {self.date} | "
+                        f"Mean altitude: "
+                        f"{altitudes.mean().item():.2f} km | "
+                        f"Min altitude: "
+                        f"{altitudes.min().item():.2f} km | "
+                        f"Max altitude: "
+                        f"{altitudes.max().item():.2f} km"
                     )
-                    - self.earth_radius
-                )
 
-                print(
-                    f"Step {step}/{steps} | "
-                    f"Time: {self.date} | "
-                    f"Mean altitude: "
-                    f"{altitudes.mean().item():.2f} km | "
-                    f"Min altitude: "
-                    f"{altitudes.min().item():.2f} km | "
-                    f"Max altitude: "
-                    f"{altitudes.max().item():.2f} km"
-                )
+        finally:
+
+            self.free_tables()
 
         return history
 
