@@ -130,8 +130,8 @@ def keplerian_to_eci(
 date = datetime(2025, 12, 31, 16, 35, 0, tzinfo=timezone.utc)
 
 r_sat, v_sat = keplerian_to_eci(
-    semi_major_axis=26560.0,
-    eccentricity=0.4,
+    semi_major_axis=12000.0,
+    eccentricity=0.2,
     inclination=53.0,
     raan=296.44,
     argp=88.03,
@@ -686,7 +686,7 @@ visualizer.plotter.show(
 # ============================================================
 
 dt = 1.0
-steps = 24 * 60 * 60
+steps = 24 * 60 * 60 * 30
 
 print(f"Starting Position (km): {r_sat}")
 print(f"Starting Velocity (km/s): {v_sat}")
@@ -702,7 +702,7 @@ for step in range(steps):
 
     date += timedelta(seconds=dt)
 
-    if step % 100 == 0:
+    if step % 30 == 0:
 
         visualizer.update(
             states=[

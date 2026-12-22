@@ -13,11 +13,7 @@ EARTH_RADIUS = 6378.1366       # km
 EARTH_MU = 398600.435507        # km^3/s^2
 EARTH_J2 = 1.08262668e-3
 
-OMEGA_EARTH = np.array([
-    0.0,
-    0.0,
-    7.2921159e-5
-])
+OMEGA_EARTH = (0.0, 0.0, 7.2921159e-5)
 
 WGS84_A = 6378.137
 WGS84_F = 1.0 / 298.257223563
@@ -121,7 +117,8 @@ class AtmosphereModel:
         self.nlat = len(lats)
         self.nalt = len(alts)
 
-        # Transfer lookup arrays to the selected device
+        # NumPy is used only to read the NPZ archive; numerical work starts
+        # after these arrays are converted to device tensors.
         self.ln_rho_grid = torch.as_tensor(
             ln_rho,
             dtype=dtype,
@@ -404,7 +401,7 @@ class SatellitePropagator:
     Velocity units: km/s
     Acceleration units: km/s^2
 
-    Satellite states are stored as GPU tensors.
+    Satellite states and numerical outputs are PyTorch tensors on the selected device.
 
     Supports:
         - Multiple satellites
@@ -453,18 +450,19 @@ class SatellitePropagator:
 
         self.atmosphere = atmosphere
 
-        # Initial positions and velocities
+        # Cartesian state inputs must already be PyTorch tensors.
+        # They are moved/cast directly to the requested device/dtype.
+        if not isinstance(positions, torch.Tensor):
+            raise TypeError("positions must be a PyTorch tensor.")
+        if not isinstance(velocities, torch.Tensor):
+            raise TypeError("velocities must be a PyTorch tensor.")
 
-        self.r_sat = torch.as_tensor(
-            positions,
-            dtype=dtype,
-            device=self.device
+        self.r_sat = positions.to(
+            device=self.device, dtype=dtype
         ).reshape(-1, 3).contiguous()
 
-        self.v_sat = torch.as_tensor(
-            velocities,
-            dtype=dtype,
-            device=self.device
+        self.v_sat = velocities.to(
+            device=self.device, dtype=dtype
         ).reshape(-1, 3).contiguous()
 
         if self.r_sat.shape != self.v_sat.shape:
@@ -479,9 +477,18 @@ class SatellitePropagator:
         self.date = normalize_date(epoch)
         self.time_elapsed = 0.0
 
-        # Spacecraft properties
-
-        self.ball_coeff = ball_coeff
+        # Spacecraft properties: scalar or one value per satellite.
+        self.ball_coeff = torch.as_tensor(
+            ball_coeff, dtype=dtype, device=self.device
+        )
+        if self.ball_coeff.ndim == 0:
+            self.ball_coeff = self.ball_coeff.reshape(1, 1)
+        elif self.ball_coeff.ndim == 1:
+            self.ball_coeff = self.ball_coeff.reshape(-1, 1)
+        elif self.ball_coeff.ndim != 2 or self.ball_coeff.shape[1] != 1:
+            raise ValueError("ball_coeff must be scalar or shape (N,) / (N, 1).")
+        if self.ball_coeff.shape[0] not in (1, self.num_satellites):
+            raise ValueError("ball_coeff must contain one value or one per satellite.")
 
         # GPU constants
 
@@ -503,10 +510,8 @@ class SatellitePropagator:
             device=self.device
         )
 
-        self.omega = torch.as_tensor(
-            OMEGA_EARTH,
-            dtype=dtype,
-            device=self.device
+        self.omega = torch.tensor(
+            OMEGA_EARTH, dtype=dtype, device=self.device
         )
 
         # Per-propagate lookup tables (built in build_tables)
@@ -604,11 +609,15 @@ class SatellitePropagator:
                 # Convert meters/second to kilometers/second
 
                 positions.append(
-                    np.asarray(pos_gcrf) / 1000.0
+                    torch.as_tensor(
+                        np.asarray(pos_gcrf).copy(), dtype=dtype, device=device
+                    ) / 1000.0
                 )
 
                 velocities.append(
-                    np.asarray(vel_gcrf) / 1000.0
+                    torch.as_tensor(
+                        np.asarray(vel_gcrf).copy(), dtype=dtype, device=device
+                    ) / 1000.0
                 )
 
         elif initialization == "keplerian":
@@ -634,17 +643,25 @@ class SatellitePropagator:
                 # Convert meters/second to kilometers/second
 
                 positions.append(
-                    np.asarray(pos_gcrf) / 1000.0
+                    torch.as_tensor(
+                        np.asarray(pos_gcrf).copy(), dtype=dtype, device=device
+                    ) / 1000.0
                 )
 
                 velocities.append(
-                    np.asarray(vel_gcrf) / 1000.0
+                    torch.as_tensor(
+                        np.asarray(vel_gcrf).copy(), dtype=dtype, device=device
+                    ) / 1000.0
                 )
 
         else:
             raise ValueError(
                 "initialization must be 'sgp4' or 'keplerian'."
             )
+
+        # From this point onward, Cartesian states are PyTorch tensors.
+        positions = torch.stack(positions, dim=0).to(device=device, dtype=dtype)
+        velocities = torch.stack(velocities, dim=0).to(device=device, dtype=dtype)
 
         return cls(
             positions=positions,
@@ -661,196 +678,116 @@ class SatellitePropagator:
     # --------------------------------------------------------
 
     @staticmethod
-    def gcrf_to_itrf_matrix(date):
+    def _gcrf_to_itrf_from_jd(jd):
+        """Tensor implementation of the existing approximate frame transform.
 
-        t = date.replace(
-            tzinfo=timezone.utc
-        ).timestamp()
-
-        jd = t / 86400.0 + 2440587.5
-
+        jd may be a scalar or a one-dimensional tensor. The final dimensions
+        of the returned tensor are (3, 3); any leading dimensions are batches.
+        """
         T = (jd - 2451545.0) / 36525.0
-
-        arcsec2rad = np.pi / (180.0 * 3600.0)
-
-        # IAU-76 precession
-
-        zeta = (
-            2306.2181 * T
-            + 0.30188 * T**2
-            + 0.017998 * T**3
-        ) * arcsec2rad
-
-        z = (
-            2306.2181 * T
-            + 1.09468 * T**2
-            + 0.018203 * T**3
-        ) * arcsec2rad
-
-        theta = (
-            2004.3109 * T
-            - 0.42665 * T**2
-            - 0.041833 * T**3
-        ) * arcsec2rad
-
-        cz, sz = np.cos(-zeta), np.sin(-zeta)
-        ct, st = np.cos(theta), np.sin(theta)
-        cZ, sZ = np.cos(-z), np.sin(-z)
-
-        P = np.array([
-            [
-                cZ * ct * cz - sZ * sz,
-                -cZ * ct * sz - sZ * cz,
-                -cZ * st
-            ],
-            [
-                sZ * ct * cz + cZ * sz,
-                -sZ * ct * sz + cZ * cz,
-                -sZ * st
-            ],
-            [
-                st * cz,
-                -st * sz,
-                ct
-            ]
-        ])
-
-        # Fundamental arguments
-
-        omega = np.deg2rad(
-            (125.04452 - 1934.136261 * T) % 360.0
+        arcsec2rad = torch.as_tensor(
+            torch.pi / (180.0 * 3600.0), dtype=jd.dtype, device=jd.device
         )
 
-        L_sun = np.deg2rad(
-            (280.4665 + 36000.7698 * T) % 360.0
-        )
+        zeta = (2306.2181*T + 0.30188*T**2 + 0.017998*T**3) * arcsec2rad
+        z = (2306.2181*T + 1.09468*T**2 + 0.018203*T**3) * arcsec2rad
+        theta = (2004.3109*T - 0.42665*T**2 - 0.041833*T**3) * arcsec2rad
 
-        L_mon = np.deg2rad(
-            (218.3165 + 481267.8813 * T) % 360.0
-        )
+        cz, sz = torch.cos(-zeta), torch.sin(-zeta)
+        ct, st = torch.cos(theta), torch.sin(theta)
+        cZ, sZ = torch.cos(-z), torch.sin(-z)
 
-        # Nutation
+        P = torch.stack((
+            torch.stack((cZ*ct*cz - sZ*sz, -cZ*ct*sz - sZ*cz, -cZ*st), dim=-1),
+            torch.stack((sZ*ct*cz + cZ*sz, -sZ*ct*sz + cZ*cz, -sZ*st), dim=-1),
+            torch.stack((st*cz, -st*sz, ct), dim=-1),
+        ), dim=-2)
 
-        dpsi = (
-            -17.20 * np.sin(omega)
-            -1.32 * np.sin(2.0 * L_sun)
-            -0.23 * np.sin(2.0 * L_mon)
-            +0.21 * np.sin(2.0 * omega)
-        ) * arcsec2rad
+        omega = torch.deg2rad(torch.remainder(125.04452 - 1934.136261*T, 360.0))
+        L_sun = torch.deg2rad(torch.remainder(280.4665 + 36000.7698*T, 360.0))
+        L_mon = torch.deg2rad(torch.remainder(218.3165 + 481267.8813*T, 360.0))
 
-        deps = (
-            9.20 * np.cos(omega)
-            +0.57 * np.cos(2.0 * L_sun)
-            +0.10 * np.cos(2.0 * L_mon)
-            -0.09 * np.cos(2.0 * omega)
-        ) * arcsec2rad
+        dpsi = (-17.20*torch.sin(omega) - 1.32*torch.sin(2.0*L_sun)
+                - 0.23*torch.sin(2.0*L_mon) + 0.21*torch.sin(2.0*omega)) * arcsec2rad
+        deps = (9.20*torch.cos(omega) + 0.57*torch.cos(2.0*L_sun)
+                + 0.10*torch.cos(2.0*L_mon) - 0.09*torch.cos(2.0*omega)) * arcsec2rad
 
-        # Mean obliquity
-
-        eps0 = (
-            84381.448
-            -46.8150 * T
-            -0.00059 * T**2
-            +0.001813 * T**3
-        ) * arcsec2rad
-
+        eps0 = (84381.448 - 46.8150*T - 0.00059*T**2 + 0.001813*T**3) * arcsec2rad
         eps = eps0 + deps
+        ce0, se0 = torch.cos(eps0), torch.sin(eps0)
+        ce, se = torch.cos(-eps), torch.sin(-eps)
+        cp, sp = torch.cos(-dpsi), torch.sin(-dpsi)
+        zero = torch.zeros_like(jd)
+        one = torch.ones_like(jd)
 
-        ce0, se0 = np.cos(eps0), np.sin(eps0)
-        ce, se = np.cos(-eps), np.sin(-eps)
-        cp, sp = np.cos(-dpsi), np.sin(-dpsi)
-
-        Rx_e0 = np.array([
-            [1.0, 0.0, 0.0],
-            [0.0, ce0, se0],
-            [0.0, -se0, ce0]
-        ])
-
-        Rz_dp = np.array([
-            [cp, sp, 0.0],
-            [-sp, cp, 0.0],
-            [0.0, 0.0, 1.0]
-        ])
-
-        Rx_e = np.array([
-            [1.0, 0.0, 0.0],
-            [0.0, ce, se],
-            [0.0, -se, ce]
-        ])
-
+        Rx_e0 = torch.stack((
+            torch.stack((one, zero, zero), dim=-1),
+            torch.stack((zero, ce0, se0), dim=-1),
+            torch.stack((zero, -se0, ce0), dim=-1),
+        ), dim=-2)
+        Rz_dp = torch.stack((
+            torch.stack((cp, sp, zero), dim=-1),
+            torch.stack((-sp, cp, zero), dim=-1),
+            torch.stack((zero, zero, one), dim=-1),
+        ), dim=-2)
+        Rx_e = torch.stack((
+            torch.stack((one, zero, zero), dim=-1),
+            torch.stack((zero, ce, se), dim=-1),
+            torch.stack((zero, -se, ce), dim=-1),
+        ), dim=-2)
         N = Rx_e @ Rz_dp @ Rx_e0
 
-        # Greenwich apparent sidereal time
-
         d = jd - 2451545.0
-
-        gmst = np.deg2rad(
-            (
-                280.46061837
-                +360.98564736629 * d
-                +0.000387933 * T**2
-            ) % 360.0
+        gmst_deg = torch.remainder(
+            280.46061837 + 360.98564736629*d + 0.000387933*T**2, 360.0
         )
-
-        gast = gmst + dpsi * np.cos(eps)
-
-        cg, sg = np.cos(gast), np.sin(gast)
-
-        Rz_gast = np.array([
-            [cg, sg, 0.0],
-            [-sg, cg, 0.0],
-            [0.0, 0.0, 1.0]
-        ])
-
+        gmst = torch.deg2rad(gmst_deg)
+        gast = gmst + dpsi * torch.cos(eps)
+        cg, sg = torch.cos(gast), torch.sin(gast)
+        Rz_gast = torch.stack((
+            torch.stack((cg, sg, zero), dim=-1),
+            torch.stack((-sg, cg, zero), dim=-1),
+            torch.stack((zero, zero, one), dim=-1),
+        ), dim=-2)
         return Rz_gast @ N @ P
+
+    @staticmethod
+    def gcrf_to_itrf_matrix(date, device="cpu", dtype=torch.float64):
+        """Return the frame matrix as a PyTorch tensor."""
+        date = normalize_date(date)
+        unix_seconds = torch.tensor(
+            date.replace(tzinfo=timezone.utc).timestamp(),
+            dtype=dtype, device=device
+        )
+        jd = unix_seconds / 86400.0 + 2440587.5
+        return SatellitePropagator._gcrf_to_itrf_from_jd(jd)
 
     # --------------------------------------------------------
     # BUILD TIME-DEPENDENT TABLES (once per propagate call)
     # --------------------------------------------------------
 
     def build_tables(self, steps, dt):
-
-        # RK4 evaluates the acceleration at three distinct times per
-        # step: t, t + dt/2, t + dt. Over `steps` steps that is
-        # 2*steps + 1 distinct half-step instants; index k = 2*j + {0,1,2}.
-
         n_half = 2 * steps + 1
+        offsets = torch.arange(
+            n_half, dtype=self.dtype, device=self.device
+        ) * (0.5 * dt)
 
-        matrices = np.empty((n_half, 3, 3))
-        t_sec = np.empty(n_half)
-
-        for k in range(n_half):
-
-            date_k = self.date + timedelta(
-                seconds=0.5 * dt * k
-            )
-
-            # Same function, same math as before, just evaluated
-            # up-front instead of inside every RK4 stage.
-            matrices[k] = self.gcrf_to_itrf_matrix(date_k)
-
-            t_sec[k] = (
-                date_k - self.atmosphere.t_start
-            ).total_seconds()
-
-        self._R_table = torch.as_tensor(
-            matrices,
-            dtype=self.dtype,
-            device=self.device
+        # Convert the Python datetime epoch once; all time arithmetic below
+        # is tensor arithmetic on the selected device.
+        unix_epoch = torch.tensor(
+            self.date.replace(tzinfo=timezone.utc).timestamp(),
+            dtype=self.dtype, device=self.device
         )
+        jd = (unix_epoch + offsets) / 86400.0 + 2440587.5
+        self._R_table = self._gcrf_to_itrf_from_jd(jd)
 
-        # Time-axis interpolation indices/weights for the
-        # atmosphere, for every half-step at once.
-
-        t_sec = torch.as_tensor(
-            t_sec,
-            dtype=self.dtype,
-            device=self.device
+        atmosphere_offset = torch.tensor(
+            (self.date - self.atmosphere.t_start).total_seconds(),
+            dtype=self.dtype, device=self.device
         )
-
+        t_sec = atmosphere_offset + offsets
         self._it0, self._it1, self._wt = self.atmosphere.get_indices(
-            self.atmosphere.time_secs,
-            t_sec
+            self.atmosphere.time_secs, t_sec
         )
 
     def free_tables(self):
@@ -1239,19 +1176,8 @@ class SatellitePropagator:
 
                         "time": self.date,
 
-                        "position": (
-                            self.r_sat.detach()
-                            .cpu()
-                            .numpy()
-                            .copy()
-                        ),
-
-                        "velocity": (
-                            self.v_sat.detach()
-                            .cpu()
-                            .numpy()
-                            .copy()
-                        )
+                        "position": self.r_sat.detach().clone(),
+                        "velocity": self.v_sat.detach().clone()
 
                     })
 
@@ -1274,12 +1200,9 @@ class SatellitePropagator:
                     print(
                         f"Step {step}/{steps} | "
                         f"Time: {self.date} | "
-                        f"Mean altitude: "
-                        f"{altitudes.mean().item():.2f} km | "
-                        f"Min altitude: "
-                        f"{altitudes.min().item():.2f} km | "
-                        f"Max altitude: "
-                        f"{altitudes.max().item():.2f} km"
+                        "Mean altitude:", altitudes.mean(), "km |",
+                        "Min altitude:", altitudes.min(), "km |",
+                        "Max altitude:", altitudes.max(), "km"
                     )
 
         finally:
@@ -1294,13 +1217,7 @@ class SatellitePropagator:
 
     def get_positions(self):
 
-        return (
-            self.r_sat
-            .detach()
-            .cpu()
-            .numpy()
-            .copy()
-        )
+        return self.r_sat.detach().clone()
 
     # --------------------------------------------------------
     # GET VELOCITIES
@@ -1308,13 +1225,7 @@ class SatellitePropagator:
 
     def get_velocities(self):
 
-        return (
-            self.v_sat
-            .detach()
-            .cpu()
-            .numpy()
-            .copy()
-        )
+        return self.v_sat.detach().clone()
 
     # --------------------------------------------------------
     # GET ALTITUDES
@@ -1330,13 +1241,7 @@ class SatellitePropagator:
             - self.earth_radius
         )
 
-        return (
-            altitudes
-            .detach()
-            .cpu()
-            .numpy()
-            .copy()
-        )
+        return altitudes.detach().clone()
 
     # --------------------------------------------------------
     # GET COMPLETE STATE
@@ -1382,11 +1287,11 @@ class SatellitePropagator:
 
         print("Device:", self.device)
 
-        print("Mean altitude:", np.mean(altitudes), "km")
+        print("Mean altitude:", altitudes.mean(), "km")
 
-        print("Minimum altitude:", np.min(altitudes), "km")
+        print("Minimum altitude:", altitudes.min(), "km")
 
-        print("Maximum altitude:", np.max(altitudes), "km")
+        print("Maximum altitude:", altitudes.max(), "km")
 
         print("Positions (km):")
 
