@@ -1,0 +1,40 @@
+Training dataset saved: training.csv
+Training dataset shape: (8016, 8)
+
+========== PERFORMANCE SUMMARY ==========
+Valid catalog objects: 21953
+Accepted encounters: 8016
+Candidates generated: 8080
+Candidates rejected: 64
+Unique NORAD IDs in accepted encounters: 6677
+
+Individual propagation runtimes:
+Full 24-hour debris catalog propagation: 57.162 seconds
+Total host backward propagation: 1378.648 seconds
+Grouped host forward verification: 704.322 seconds
+Grouped selected debris forward verification: 704.965 seconds
+
+Total propagation runtime: 2845.096 seconds
+Total pipeline runtime: 2862.780 seconds
+
+========== COMPLETE ==========
+Random seed: 35
+Accepted encounters: 8016
+Common initial epoch: 2025-12-31 16:35:00+00:00
+Encounter hours: 1 through 24
+Encounters per hour: 334
+Total encounter groups: 24
+Random target separation range (m): 0.0 to 500.0
+Backward duration range: 1 to 24 hours
+Forward verification duration range: 1 to 24 hours
+Timestep: 15.0 seconds
+Device: cuda
+
+========== INSTANTANEOUS SEPARATION RESIDUAL STATISTICS ==========
+Maximum (m): 3.571027961175105
+Minimum (m): 5.515681010592743e-06
+Mean (m): 0.4011461657238383
+Median (m): 0.20124707595929792
+Integrator: Original custom RK4
+Force model: Original 2-body + J2 + atmospheric drag
+Files saved: training.csv

@@ -185,7 +185,7 @@ def lerp(a, b, t):
 
 t_start = np.datetime64("2025-12-31T16:35:00")
 
-with np.load("lookup_72h.npz") as archive:
+with np.load("lookup_24h_2000km.npz") as archive:
     ln_rho_grid = archive["ln_rho_grid"]
     time_secs = archive["time_secs"]
     lons = archive["lons"]
