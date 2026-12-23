@@ -7,3 +7,5 @@ dataset.csv
 vizard_output/
 lookup_24h_2000km.npz
 lookup_72h_1200km.npz
+lookup_24h_simulation.npz
+lookup_48h_preparation.npz

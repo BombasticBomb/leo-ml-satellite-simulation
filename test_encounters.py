@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 
 from datetime import datetime, timezone
-from cuda_integrator import SatellitePropagator, AtmosphereModel
+from cuda_integrator_updated import SatellitePropagator, AtmosphereModel
 
 
 # ============================================================
@@ -13,8 +13,9 @@ from cuda_integrator import SatellitePropagator, AtmosphereModel
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 DTYPE = torch.float64
 
+# Common Cartesian reference epoch: January 1, 2026, 00:00 UTC
 EPOCH = datetime(
-    2025, 12, 31, 16, 35, 0,
+    2026, 1, 1, 0, 0, 0,
     tzinfo=timezone.utc
 )
 
@@ -22,12 +23,10 @@ SIMULATION_SECONDS = 3600.0
 DT = 15.0
 STEPS = int(SIMULATION_SECONDS / DT)
 
-DEBRIS_ID = 13589
-
-P_0 = 0.15696615
+DEBRIS_ID = 66625
 
 # Host physical properties
-HOST_MASS = 12.0
+HOST_MASS = 11.0
 HOST_AREA = 0.055
 HOST_CD = 2.2
 
@@ -38,48 +37,57 @@ print("TWO-SATELLITE PROPAGATION")
 print("==============================================")
 print("Device:", DEVICE)
 print("Debris NORAD ID:", DEBRIS_ID)
+print("Epoch:", EPOCH)
 print("Timestep:", DT)
 print("Duration:", SIMULATION_SECONDS)
 
 
 # ============================================================
-# LOAD THE SELECTED DEBRIS
+# LOAD THE SELECTED DEBRIS CARTESIAN STATE
 # ============================================================
 
-dataset = pd.read_csv("dataset.csv")
+debris_data = pd.read_csv("debris.csv")
 
-debris_row = dataset.loc[
-    pd.to_numeric(dataset["norad_id"], errors="coerce") == DEBRIS_ID
+debris_row = debris_data.loc[
+    pd.to_numeric(debris_data["norad_id"], errors="coerce") == DEBRIS_ID
 ]
 
 if len(debris_row) != 1:
     raise ValueError(
-        f"Expected one entry for NORAD {DEBRIS_ID}, "
+        f"Expected one Cartesian state for NORAD {DEBRIS_ID}, "
         f"found {len(debris_row)}."
     )
 
 debris_row = debris_row.iloc[0]
 
-bstar = float(debris_row["bstar"])
-
-if not np.isfinite(bstar) or bstar <= 0:
-    raise ValueError("Invalid debris B*.")
-
-debris_ball_coeff = torch.tensor(
-    [[2.0 * bstar / P_0]],
+# Cartesian position: km
+debris_position = torch.tensor(
+    [[
+        float(debris_row["x"]),
+        float(debris_row["y"]),
+        float(debris_row["z"])
+    ]],
     dtype=DTYPE,
     device=DEVICE
 )
 
-debris_elements = [{
-    "mean_motion": float(debris_row["mean_motion"]),
-    "eccentricity": float(debris_row["eccentricity"]),
-    "inclination": float(debris_row["inclination"]),
-    "raan": float(debris_row["raan"]),
-    "argp": float(debris_row["arg_perigee"]),
-    "mean_anomaly": float(debris_row["mean_anomaly"]),
-    "bstar": bstar
-}]
+# Cartesian velocity: km/s
+debris_velocity = torch.tensor(
+    [[
+        float(debris_row["vx"]),
+        float(debris_row["vy"]),
+        float(debris_row["vz"])
+    ]],
+    dtype=DTYPE,
+    device=DEVICE
+)
+
+# Ballistic coefficient: Cd*A/m, m^2/kg
+debris_ball_coeff = torch.tensor(
+    [[float(debris_row["ball_coeff"])]],
+    dtype=DTYPE,
+    device=DEVICE
+)
 
 
 # ============================================================
@@ -118,7 +126,7 @@ for key, value in sat_config.items():
 # ============================================================
 
 atmosphere = AtmosphereModel(
-    atmosphere_file="lookup_24h_2000km.npz",
+    atmosphere_file="lookup_24h_simulation.npz",
     device=DEVICE,
     dtype=DTYPE,
     t_start=EPOCH.isoformat()
@@ -126,14 +134,14 @@ atmosphere = AtmosphereModel(
 
 
 # ============================================================
-# INITIALIZE DEBRIS PROPAGATOR
+# INITIALIZE DEBRIS PROPAGATOR DIRECTLY FROM CARTESIAN STATE
 # ============================================================
 
-debris_propagator = SatellitePropagator.from_elements(
-    elements=debris_elements,
+debris_propagator = SatellitePropagator(
+    positions=debris_position,
+    velocities=debris_velocity,
     epoch=EPOCH,
     atmosphere=atmosphere,
-    initialization="sgp4",
     device=DEVICE,
     dtype=DTYPE,
     ball_coeff=debris_ball_coeff
@@ -144,6 +152,12 @@ debris_propagator = SatellitePropagator.from_elements(
 # INITIALIZE HOST PROPAGATOR
 # ============================================================
 
+host_ball_coeff = torch.tensor(
+    [[HOST_BALL_COEFF]],
+    dtype=DTYPE,
+    device=DEVICE
+)
+
 host_propagator = SatellitePropagator.from_elements(
     elements=[sat_config],
     epoch=EPOCH,
@@ -151,7 +165,7 @@ host_propagator = SatellitePropagator.from_elements(
     initialization="keplerian",
     device=DEVICE,
     dtype=DTYPE,
-    ball_coeff=HOST_BALL_COEFF
+    ball_coeff=host_ball_coeff
 )
 
 
@@ -173,10 +187,10 @@ host_initial_state = {
 
 
 # ============================================================
-# PROPAGATE DEBRIS 13589
+# PROPAGATE DEBRIS
 # ============================================================
 
-print("\nPropagating debris 13589...")
+print("\nPropagating debris", DEBRIS_ID, "...")
 
 debris_history = debris_propagator.propagate(
     steps=STEPS,
@@ -258,7 +272,7 @@ print("\n==============================================")
 print("PROPAGATION RESULTS")
 print("==============================================")
 
-print("\nDEBRIS 13589")
+print("\nDEBRIS", DEBRIS_ID)
 print("Initial position:", debris_positions[0])
 print("Final position:", debris_positions[-1])
 print("Initial velocity:", debris_velocities[0])
@@ -274,9 +288,9 @@ print("\n==============================================")
 print("CLOSEST SAMPLED APPROACH")
 print("==============================================")
 
-print(f"Minimum distance: {minimum_distance.item():.6f} km")
+print(f"Minimum distance: {(minimum_distance.item()*1000):.6f} m")
 print(f"Time: {minimum_time:.1f} seconds")
-print(f"Relative speed: {minimum_speed.item():.6f} km/s")
+print(f"Relative speed: {(minimum_speed.item()*1000):.6f} m/s")
 
 print("\nDEVICE CHECK")
 print("Debris:", debris_positions.device)

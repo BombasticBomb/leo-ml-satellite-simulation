@@ -3,7 +3,7 @@ import torch
 import numpy as np
 import pandas as pd
 
-from cuda_integrator import SatellitePropagator, AtmosphereModel
+from cuda_integrator_updated import SatellitePropagator, AtmosphereModel
 from datetime import datetime, timezone
 
 
@@ -17,22 +17,22 @@ device = torch.device(
 
 dtype = torch.float64
 
+# Common Cartesian reference epoch
 epoch = datetime(
-    2025, 12, 31, 16, 35, 0,
+    2026, 1, 1, 0, 0, 0,
     tzinfo=timezone.utc
 )
 
-SIMULATION_SECONDS = 3600.0
+SIMULATION_SECONDS = 3600.0 * 1 #Hours
 DT = 15.0
 STEPS = int(SIMULATION_SECONDS / DT)
 
 radius_earth_equatorial = 6378.137
-p_0 = 0.15696615
 
 TOP_K = 15
 
 # Host physical properties
-HOST_MASS = 12.0
+HOST_MASS = 11.0
 HOST_AREA = 0.055
 HOST_CD = 2.2
 
@@ -45,6 +45,7 @@ print("CONJUNCTION SCREENING SIMULATION")
 print("==============================================")
 print("Device:", device)
 print("Data type:", dtype)
+print("Epoch:", epoch)
 print("Timestep:", DT, "seconds")
 print("Simulation duration:", SIMULATION_SECONDS, "seconds")
 print("Number of steps:", STEPS)
@@ -52,36 +53,42 @@ print("Host Cd*A/m:", HOST_BALL_COEFF)
 
 
 # ============================================================
-# DEBRIS DATA
+# LOAD SYNCHRONIZED CARTESIAN DEBRIS DATA
 # ============================================================
 
-debris_data = pd.read_csv("dataset.csv")
+debris_data = pd.read_csv("debris.csv")
 
-
-# ============================================================
-# FILTER DEBRIS CATALOG
-# ============================================================
-
-filter_columns = [
+required_columns = [
     "norad_id",
-    "eccentricity",
-    "bstar"
+    "x",
+    "y",
+    "z",
+    "vx",
+    "vy",
+    "vz",
+    "ball_coeff"
 ]
 
-for col in filter_columns:
+missing_columns = [
+    col for col in required_columns
+    if col not in debris_data.columns
+]
+
+if missing_columns:
+    raise ValueError(
+        f"Missing columns in debris.csv: {missing_columns}"
+    )
+
+# Convert required columns to numeric.
+for col in required_columns:
     debris_data[col] = pd.to_numeric(
         debris_data[col],
         errors="coerce"
     )
 
-# Remove missing values.
-debris_data = debris_data.dropna(
-    subset=filter_columns
-).copy()
-
-# Remove non-finite values.
+# Remove rows with missing or non-finite Cartesian data.
 finite_mask = np.isfinite(
-    debris_data[filter_columns].to_numpy(
+    debris_data[required_columns].to_numpy(
         dtype=np.float64
     )
 ).all(axis=1)
@@ -90,48 +97,34 @@ debris_data = debris_data.loc[
     finite_mask
 ].copy()
 
-# Require:
-# NORAD ID > 0
-# B* > 0
-# 0 <= eccentricity < 1
-
+# Require valid NORAD IDs and positive ballistic coefficients.
 valid_mask = (
     (debris_data["norad_id"] > 0)
-    & (debris_data["bstar"] > 0.0)
-    & (debris_data["eccentricity"] >= 0.0)
-    & (debris_data["eccentricity"] < 1.0)
+    & (debris_data["ball_coeff"] > 0.0)
 )
 
 debris_data = debris_data.loc[
     valid_mask
 ].copy()
 
-debris_data = debris_data.reset_index(
-    drop=True
-)
+debris_data = debris_data.reset_index(drop=True)
 
-print("\n========== DEBRIS FILTERING ==========")
+if debris_data.empty:
+    raise ValueError("No valid Cartesian debris states found.")
+
+if debris_data["norad_id"].duplicated().any():
+    raise ValueError(
+        "Duplicate NORAD IDs found in debris.csv."
+    )
+
+print("\n========== CARTESIAN DEBRIS DATA ==========")
 print("Remaining debris objects:", len(debris_data))
-print("Minimum B*:", debris_data["bstar"].min())
-print("Minimum eccentricity:", debris_data["eccentricity"].min())
-print("Maximum eccentricity:", debris_data["eccentricity"].max())
-
-print(
-    "Negative or zero B* objects remaining:",
-    (debris_data["bstar"] <= 0).sum()
-)
-
-print(
-    "Invalid eccentricity objects remaining:",
-    (
-        (debris_data["eccentricity"] < 0)
-        | (debris_data["eccentricity"] >= 1)
-    ).sum()
-)
+print("Minimum ballistic coefficient:", debris_data["ball_coeff"].min())
+print("Maximum ballistic coefficient:", debris_data["ball_coeff"].max())
 
 
 # ============================================================
-# CONVERT DEBRIS DATA TO GPU TENSORS
+# CONVERT CARTESIAN DEBRIS DATA TO TENSORS
 # ============================================================
 
 norad_id = torch.as_tensor(
@@ -140,63 +133,48 @@ norad_id = torch.as_tensor(
     device=device
 )
 
-eccen_debris = torch.as_tensor(
-    debris_data["eccentricity"].to_numpy(),
+debris_positions_initial = torch.as_tensor(
+    debris_data[["x", "y", "z"]].to_numpy(
+        dtype=np.float64
+    ),
     dtype=dtype,
     device=device
 )
 
-incln_debris = torch.as_tensor(
-    debris_data["inclination"].to_numpy(),
+debris_velocities_initial = torch.as_tensor(
+    debris_data[["vx", "vy", "vz"]].to_numpy(
+        dtype=np.float64
+    ),
     dtype=dtype,
     device=device
 )
 
-raan_debris = torch.as_tensor(
-    debris_data["raan"].to_numpy(),
+ballistic_debris = torch.as_tensor(
+    debris_data["ball_coeff"].to_numpy(
+        dtype=np.float64
+    ),
     dtype=dtype,
     device=device
-)
+).reshape(-1, 1)
 
-aper_debris = torch.as_tensor(
-    debris_data["arg_perigee"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+if not torch.all(torch.isfinite(debris_positions_initial)):
+    raise ValueError("Non-finite debris positions found.")
 
-mean_an_debris = torch.as_tensor(
-    debris_data["mean_anomaly"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
-
-mean_motion_debris = torch.as_tensor(
-    debris_data["mean_motion"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
-
-bstar_debris = torch.as_tensor(
-    debris_data["bstar"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
-
-# Convert B* to Cd*A/m using your existing convention.
-ballistic_debris = (2.0 * bstar_debris) / p_0
+if not torch.all(torch.isfinite(debris_velocities_initial)):
+    raise ValueError("Non-finite debris velocities found.")
 
 if not torch.all(torch.isfinite(ballistic_debris)):
     raise ValueError("Non-finite debris ballistic coefficients.")
 
 if torch.any(ballistic_debris <= 0):
-    raise ValueError(
-        "Non-positive ballistic coefficient found. "
-        "Check the debris catalog filtering."
-    )
+    raise ValueError("Non-positive debris ballistic coefficient found.")
 
 NUM_DEBRIS = norad_id.numel()
 
 print("\nNumber of debris objects:", NUM_DEBRIS)
+print("Initial position tensor:", debris_positions_initial.shape)
+print("Initial velocity tensor:", debris_velocities_initial.shape)
+print("Ballistic coefficient tensor:", ballistic_debris.shape)
 
 
 # ============================================================
@@ -205,53 +183,59 @@ print("\nNumber of debris objects:", NUM_DEBRIS)
 
 training_data = pd.read_csv("training.csv")
 
-encounter_id = torch.as_tensor(
-    training_data["id"].to_numpy(),
-    dtype=torch.int64,
-    device=device
-)
+required_training_columns = [
+    "id",
+    "encounter_hour",
+    "a",
+    "eccen",
+    "incln",
+    "raan",
+    "aper",
+    "true_an"
+]
 
-encounter_hour = torch.as_tensor(
-    training_data["encounter_hour"].to_numpy(),
-    dtype=torch.int64,
-    device=device
-)
+missing_training_columns = [
+    col for col in required_training_columns
+    if col not in training_data.columns
+]
 
-sem_maj_ax_sat = torch.as_tensor(
-    training_data["a"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+if missing_training_columns:
+    raise ValueError(
+        f"Missing columns in training.csv: {missing_training_columns}"
+    )
 
-eccen_sat = torch.as_tensor(
-    training_data["eccen"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+# Select host configuration.
+index = 38
+index = index - 2 #Just scaler to show the vscode csv row number for my own convenience
 
-incln_sat = torch.as_tensor(
-    training_data["incln"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+if index < 0 or index >= len(training_data):
+    raise IndexError(
+        f"Host configuration index {index} is outside "
+        f"the training dataset of {len(training_data)} rows."
+    )
 
-raan_sat = torch.as_tensor(
-    training_data["raan"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+host_row = training_data.iloc[index]
 
-aper_sat = torch.as_tensor(
-    training_data["aper"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+selected_debris_id = int(host_row["id"])
 
-true_an_sat = torch.as_tensor(
-    training_data["true_an"].to_numpy(),
-    dtype=dtype,
-    device=device
-)
+encounter_hour = int(host_row["encounter_hour"])
+
+sat_config = {
+    "a": float(host_row["a"]) * 1000.0,  # km -> meters
+    "eccentricity": float(host_row["eccen"]),
+    "inclination": float(host_row["incln"]),
+    "raan": float(host_row["raan"]),
+    "argp": float(host_row["aper"]),
+    "true_anomaly": float(host_row["true_an"])
+}
+
+print("\n========== SELECTED HOST CONFIGURATION ==========")
+print("Training row:", index)
+print("Associated debris NORAD ID:", selected_debris_id)
+print("Encounter hour:", encounter_hour)
+
+for key, value in sat_config.items():
+    print(f"{key}: {value}")
 
 
 # ============================================================
@@ -259,7 +243,7 @@ true_an_sat = torch.as_tensor(
 # ============================================================
 
 atmosphere = AtmosphereModel(
-    atmosphere_file="lookup_24h_2000km.npz",
+    atmosphere_file="lookup_24h_simulation.npz",
     device=device,
     dtype=dtype,
     t_start=epoch.isoformat()
@@ -267,33 +251,14 @@ atmosphere = AtmosphereModel(
 
 
 # ============================================================
-# INITIALIZE DEBRIS
+# INITIALIZE DEBRIS DIRECTLY FROM CARTESIAN STATES
 # ============================================================
 
-debris_elements = []
-
-for i in range(NUM_DEBRIS):
-
-    debris_elements.append({
-        "mean_motion": mean_motion_debris[i].item(),
-        "eccentricity": eccen_debris[i].item(),
-        "inclination": incln_debris[i].item(),
-        "raan": raan_debris[i].item(),
-        "argp": aper_debris[i].item(),
-        "mean_anomaly": mean_an_debris[i].item(),
-        "bstar": bstar_debris[i].item()
-    })
-
-
-# ============================================================
-# DEBRIS PROPAGATOR
-# ============================================================
-
-debris_propagator = SatellitePropagator.from_elements(
-    elements=debris_elements,
+debris_propagator = SatellitePropagator(
+    positions=debris_positions_initial,
+    velocities=debris_velocities_initial,
     epoch=epoch,
     atmosphere=atmosphere,
-    initialization="sgp4",
     device=device,
     dtype=dtype,
     ball_coeff=ballistic_debris
@@ -306,8 +271,8 @@ debris_propagator = SatellitePropagator.from_elements(
 
 debris_initial_state = {
     "time": epoch,
-    "position": debris_propagator.get_positions(),
-    "velocity": debris_propagator.get_velocities()
+    "position": debris_propagator.get_positions().clone(),
+    "velocity": debris_propagator.get_velocities().clone()
 }
 
 
@@ -329,22 +294,14 @@ debris_history.insert(0, debris_initial_state)
 
 
 # ============================================================
-# HOST SATELLITE CONFIGURATION
-# ============================================================
-
-sat_config = {
-    "a": 7450.278618185968 * 1000.0,  # km -> meters
-    "eccentricity": 0.11556679303700958,
-    "inclination": 1.4213684059989178,
-    "raan": 3.6860463605612837,
-    "argp": 2.184778566103486,
-    "true_anomaly": 4.517871545837451
-}
-
-
-# ============================================================
 # INITIALIZE HOST
 # ============================================================
+
+host_ball_coeff = torch.tensor(
+    [[HOST_BALL_COEFF]],
+    dtype=dtype,
+    device=device
+)
 
 host_propagator = SatellitePropagator.from_elements(
     elements=[sat_config],
@@ -353,7 +310,7 @@ host_propagator = SatellitePropagator.from_elements(
     initialization="keplerian",
     device=device,
     dtype=dtype,
-    ball_coeff=HOST_BALL_COEFF
+    ball_coeff=host_ball_coeff
 )
 
 
@@ -363,8 +320,8 @@ host_propagator = SatellitePropagator.from_elements(
 
 host_initial_state = {
     "time": epoch,
-    "position": host_propagator.get_positions(),
-    "velocity": host_propagator.get_velocities()
+    "position": host_propagator.get_positions().clone(),
+    "velocity": host_propagator.get_velocities().clone()
 }
 
 
@@ -426,16 +383,27 @@ assert host_velocities.shape == (
     STEPS + 1, 1, 3
 )
 
-assert debris_positions.device == device
-assert debris_velocities.device == device
-assert host_positions.device == device
-assert host_velocities.device == device
 
-print("\nTrajectory tensor dimensions:")
-print("Debris positions:", debris_positions.shape)
-print("Debris velocities:", debris_velocities.shape)
-print("Host positions:", host_positions.shape)
-print("Host velocities:", host_velocities.shape)
+# ============================================================
+# DEVICE DIAGNOSTICS
+# ============================================================
+
+print("\n========== DEVICE DIAGNOSTICS ==========")
+
+print("Requested device:", device)
+
+print("Debris initial position:", debris_initial_state["position"].device)
+print("Debris history position:", debris_history[0]["position"].device)
+print("Debris final position:", debris_history[-1]["position"].device)
+
+print("Host initial position:", host_initial_state["position"].device)
+print("Host history position:", host_history[0]["position"].device)
+print("Host final position:", host_history[-1]["position"].device)
+
+print("Stacked debris positions:", debris_positions.device)
+print("Stacked debris velocities:", debris_velocities.device)
+print("Stacked host positions:", host_positions.device)
+print("Stacked host velocities:", host_velocities.device)
 
 
 # ============================================================
@@ -499,16 +467,10 @@ print(relative_speeds)
 # FIND TOP K CLOSEST SAMPLED APPROACHES
 # ============================================================
 
-# For every debris object, find its minimum sampled
-# separation over the entire simulation.
-
 minimum_distances, closest_indices = torch.min(
     relative_distances,
     dim=0
 )
-
-# Select the K debris objects with the smallest
-# minimum sampled separation.
 
 k = min(TOP_K, NUM_DEBRIS)
 
@@ -518,18 +480,12 @@ top_distances, top_debris_indices = torch.topk(
     largest=False
 )
 
-# Corresponding time indices.
-
 top_tca_indices = closest_indices[top_debris_indices]
-
-# Relative speed at each object's minimum sampled separation.
 
 top_tca_speeds = relative_speeds[
     top_tca_indices,
     top_debris_indices
 ]
-
-# Initial state is index 0, so no +1 is necessary.
 
 top_tca_times = top_tca_indices.to(dtype) * DT
 
@@ -550,9 +506,9 @@ for i in range(k):
         f"Rank: {i + 1:2d} | "
         f"NORAD ID: {norad_id[debris_idx].item():.0f} | "
         f"Minimum Sampled Distance: "
-        f"{top_distances[i].item():.6f} km | "
+        f"{(top_distances[i].item()*1000):.6f} m | "
         f"Time: {top_tca_times[i].item():.1f} s | "
-        f"Relative Speed: {top_tca_speeds[i].item():.6f} km/s"
+        f"Relative Speed: {(top_tca_speeds[i].item()*1000):.6f} m/s"
     )
 
 

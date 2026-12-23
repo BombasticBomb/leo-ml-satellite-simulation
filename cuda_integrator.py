@@ -1186,7 +1186,7 @@ class SatellitePropagator:
                 if (
                     print_every is not None
                     and print_every > 0
-                    and step % print_every == 0
+                    and (step + 1) % print_every == 0
                 ):
 
                     altitudes = (
@@ -1197,12 +1197,17 @@ class SatellitePropagator:
                         - self.earth_radius
                     )
 
+                    min_alt = altitudes.min()
+                    median_alt = torch.quantile(altitudes, 0.5)
+                    mean_alt = altitudes.mean()
+                    max_alt = altitudes.max()
+
                     print(
-                        f"Step {step}/{steps} | "
-                        f"Time: {self.date} | "
-                        "Mean altitude:", altitudes.mean(), "km |",
-                        "Min altitude:", altitudes.min(), "km |",
-                        "Max altitude:", altitudes.max(), "km"
+                        f"Step {step + 1:5d}/{steps} | "
+                        f"Min: {min_alt.item():12.2f} km | "
+                        f"Median: {median_alt.item():12.2f} km | "
+                        f"Mean: {mean_alt.item():12.2f} km | "
+                        f"Max: {max_alt.item():14.2f} km"
                     )
 
         finally:
