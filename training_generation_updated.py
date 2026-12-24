@@ -24,12 +24,12 @@ EPOCH = datetime(
     tzinfo=timezone.utc
 )
 
-N_HOURS = 2
-ENCOUNTERS_PER_HOUR = 334
+N_HOURS = 24
+ENCOUNTERS_PER_HOUR = 334 
 N_SAMPLES = N_HOURS * ENCOUNTERS_PER_HOUR
 
 CONJUNCTION_DISTANCE_MIN_M = 0.0
-CONJUNCTION_DISTANCE_MAX_M = 500.0
+CONJUNCTION_DISTANCE_MAX_M = 1000.0
 
 DT = 15.0
 STEPS_PER_HOUR = int(3600 / DT)
@@ -55,7 +55,7 @@ DEBRIS_MAX_ECCENTRICITY = 1.0
 # Host orbit constraints
 MIN_PERIGEE_ALTITUDE_KM = 400.0
 MAX_APOGEE_ALTITUDE_KM = 50000.0
-HOST_MAX_ECCENTRICITY = 0.1
+HOST_MAX_ECCENTRICITY = 1.0
 
 # Host physical properties
 HOST_MASS_KG = 11.0
@@ -71,8 +71,9 @@ BSTAR_RHO0 = 0.15696615
 MAX_VERIFICATION_DISTANCE_ERROR_M = 1000.0
 
 MAX_CANDIDATE_ATTEMPTS_PER_ENCOUNTER = 10000
+MAX_DEBRIS_SELECTIONS_PER_ENCOUNTER = 10
 MAX_TOTAL_CANDIDATES = 1000000
-CANDIDATE_BATCH_SIZE = 1000
+CANDIDATE_BATCH_SIZE = 2000
 
 ENCOUNTER_HOURS = np.repeat(
     np.arange(1, N_HOURS + 1, dtype=np.int64),
@@ -651,6 +652,56 @@ def generate_host_candidate(debris_state, target_distance_m):
     )
 
 
+def generate_host_candidate_with_debris_resampling(
+    catalog_states,
+    target_distance_m
+):
+
+    n_selections = min(
+        MAX_DEBRIS_SELECTIONS_PER_ENCOUNTER,
+        N_CATALOG
+    )
+
+    candidate_debris_indices = rng.choice(
+        N_CATALOG,
+        size=n_selections,
+        replace=False
+    )
+
+    total_attempts = 0
+
+    for debris_index in candidate_debris_indices:
+
+        debris_state = catalog_states[debris_index]
+
+        try:
+
+            host_state, attempts, relative_speed = generate_host_candidate(
+                debris_state,
+                target_distance_m
+            )
+
+            total_attempts += attempts
+
+            return (
+                host_state,
+                int(debris_index),
+                total_attempts,
+                relative_speed
+            )
+
+        except RuntimeError:
+
+            total_attempts += MAX_CANDIDATE_ATTEMPTS_PER_ENCOUNTER
+            continue
+
+    raise RuntimeError(
+        "Could not generate a valid host after trying "
+        f"{n_selections} different debris objects "
+        f"and {total_attempts} total attempts."
+    )
+
+
 # ============================================================
 # 14. GROUPED ACCEPTANCE-BASED ENCOUNTER GENERATION
 # ============================================================
@@ -742,18 +793,8 @@ for encounter_hour in range(1, N_HOURS + 1):
         print("----------------------------------------")
 
         # ----------------------------------------------------
-        # 14A. RANDOMLY SELECT REAL DEBRIS WITH REPLACEMENT
+        # 14A. DEBRIS IS SELECTED WITH NESTED RESAMPLING
         # ----------------------------------------------------
-
-        sampled_catalog_indices = rng.integers(
-            low=0,
-            high=N_CATALOG,
-            size=batch_size
-        )
-
-        sampled_debris_states = catalog_states_conjunction[
-            sampled_catalog_indices
-        ]
 
         # ----------------------------------------------------
         # 14B. SAMPLE AN INDEPENDENT TARGET DISTANCE
@@ -774,6 +815,11 @@ for encounter_hour in range(1, N_HOURS + 1):
             dtype=np.float64
         )
 
+        batch_debris_indices = np.empty(
+            batch_size,
+            dtype=np.int64
+        )
+
         batch_generation_attempts = np.zeros(
             batch_size,
             dtype=np.int64
@@ -788,14 +834,16 @@ for encounter_hour in range(1, N_HOURS + 1):
 
             (
                 host_state,
+                debris_index,
                 attempts,
                 relative_speed
-            ) = generate_host_candidate(
-                sampled_debris_states[j],
+            ) = generate_host_candidate_with_debris_resampling(
+                catalog_states_conjunction,
                 batch_target_distances_m[j]
             )
 
             batch_host_states[j] = host_state
+            batch_debris_indices[j] = debris_index
             batch_generation_attempts[j] = attempts
             batch_relative_speeds[j] = relative_speed
 
@@ -914,7 +962,7 @@ for encounter_hour in range(1, N_HOURS + 1):
             )
 
             accepted_debris_indices.append(
-                sampled_catalog_indices[j]
+                batch_debris_indices[j]
             )
 
             accepted_generation_attempts.append(

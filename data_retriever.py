@@ -23,7 +23,7 @@ epoch = datetime(
     tzinfo=timezone.utc
 )
 
-SIMULATION_SECONDS = 3600.0 * 1 #Hours
+SIMULATION_SECONDS = 3600.0 * 2 #Hours
 DT = 15.0
 STEPS = int(SIMULATION_SECONDS / DT)
 
@@ -35,6 +35,7 @@ TOP_K = 15
 HOST_MASS = 11.0
 HOST_AREA = 0.055
 HOST_CD = 2.2
+index = 100
 
 HOST_BALL_COEFF = (
     HOST_CD * HOST_AREA / HOST_MASS
@@ -205,7 +206,6 @@ if missing_training_columns:
     )
 
 # Select host configuration.
-index = 38
 index = index - 2 #Just scaler to show the vscode csv row number for my own convenience
 
 if index < 0 or index >= len(training_data):

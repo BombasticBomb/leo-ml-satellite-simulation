@@ -11,7 +11,7 @@ def lerp(a, b, t):
 # 1. Build 4D Lookup Table
 # ==========================================
 t_start = np.datetime64("2025-12-31T00:00:00")
-duration_hours = 48
+duration_hours = 24
 t_end = t_start + np.timedelta64(duration_hours, "h")
 
 times = np.arange(t_start, t_end + np.timedelta64(1, "h"), np.timedelta64(1, "h"))
@@ -25,7 +25,7 @@ rho_grid = data[..., 0]
 ln_rho_grid = np.log(rho_grid)
 time_secs = (times - t_start) / np.timedelta64(1, "s")
 np.savez(
-    "lookup_48h_preparation.npz",
+    "lookup_24h_simulation.npz",
     ln_rho_grid=ln_rho_grid,
     time_secs=time_secs,
     lons=lons,
